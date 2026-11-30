@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 )
 
 type Anhang struct {
@@ -19,6 +20,8 @@ type Anhang struct {
 
 type Mail struct {
 	Absender  string
+	Adresse   string // E-Mail-Adresse des Absenders
+	Betreff   string
 	Empfangen float64
 	Anhaenge  []Anhang
 }
@@ -41,14 +44,55 @@ func OrdnerWaehlen(t string) (string, error) {
 }
 func DateienInZwischenablage(p []string) error { return errNurWindows }
 func WhatsAppOeffnen() error                   { return errNurWindows }
-func OutlookAbrufen(betreff string, nach float64, tmp string, warten bool) ([]Mail, error) {
-	return nil, errNurWindows
+
+// Testpostfach (nur fuer Tests ausserhalb von Windows): gesendete Mails landen hier
+var testPostfach []struct {
+	Mail
+	daten map[string][]byte
 }
-func OutlookSenden(an, betreff, text string, anh []string) error  { return errNurWindows }
+
+func OutlookAbrufen(betreff string, nach float64, tmp string, warten bool) ([]Mail, error) {
+	if testPostfach == nil {
+		return nil, errNurWindows
+	}
+	var out []Mail
+	for i, m := range testPostfach {
+		if !strings.HasPrefix(m.Betreff, betreff) || m.Empfangen <= nach {
+			continue
+		}
+		k := Mail{Absender: m.Absender, Adresse: m.Adresse, Betreff: m.Betreff, Empfangen: m.Empfangen}
+		for n, b := range m.daten {
+			p := filepath.Join(tmp, fmt.Sprintf("%d_%s", i, n))
+			_ = os.WriteFile(p, b, 0o644)
+			k.Anhaenge = append(k.Anhaenge, Anhang{n, p})
+		}
+		out = append(out, k)
+	}
+	return out, nil
+}
+
+func OutlookSenden(an, betreff, text string, anh []string) error {
+	if testPostfach == nil {
+		return errNurWindows
+	}
+	m := struct {
+		Mail
+		daten map[string][]byte
+	}{Mail{Absender: "Test Kollege", Adresse: "t.kollege@schlueter-gabelstapler.de", Betreff: betreff, Empfangen: Jetzt()}, map[string][]byte{}}
+	for _, p := range anh {
+		b, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		m.daten[filepath.Base(p)] = b
+	}
+	testPostfach = append(testPostfach, m)
+	return nil
+}
 func OutlookEntwurf(an, betreff, text string, anh []string) error { return errNurWindows }
 func InstallOrdner() string                                       { h, _ := os.UserHomeDir(); return filepath.Join(h, ".local", "kgl") }
 func Verknuepfungen(exe string) error                             { return nil }
 func NeuStarten(exe string, args ...string) error                 { return exec.Command(exe, args...).Start() }
 
-func SymbolAktualisieren() {}
+func SymbolAktualisieren()                     {}
 func TextErkennen(bild string) (string, error) { return "", errNurWindows }

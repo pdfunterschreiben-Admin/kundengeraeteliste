@@ -30,6 +30,7 @@ type App struct {
 	gemeldet  map[string]bool
 	empfangen map[string]bool
 	offen     map[string]*Offen // abgeholte Aenderungen, die auf Bestaetigung warten
+	angebote  map[string]Angebot // von Kollegen weitergegebene Listen
 	ende      sync.Once
 }
 
@@ -37,7 +38,7 @@ func NeueApp(sp *Speicher) *App {
 	b := make([]byte, 16)
 	rand.Read(b)
 	return &App{sp: sp, token: hex.EncodeToString(b), beenden: make(chan struct{}),
-		gemeldet: map[string]bool{}, empfangen: map[string]bool{}, offen: map[string]*Offen{}}
+		gemeldet: map[string]bool{}, empfangen: map[string]bool{}, offen: map[string]*Offen{}, angebote: map[string]Angebot{}}
 }
 
 type apiFehler struct {
@@ -130,6 +131,8 @@ func (a *App) Handler() http.Handler {
 	api("/api/uebernehmen", a.apiUebernehmen)
 	api("/api/protokoll", a.apiProtokoll)
 	api("/api/verlauf", a.apiVerlauf)
+	api("/api/weitergeben", a.apiWeitergeben)
+	api("/api/weitergaben", a.apiWeitergaben)
 	api("/api/reportgeraet", a.apiReportGeraet)
 	api("/api/typenschild", a.apiTypenschild)
 	api("/api/pruefen", a.apiListePruefen)
@@ -1381,4 +1384,44 @@ func (a *App) apiReportGeraet(r *http.Request) (interface{}, error) {
 		return nil, err
 	}
 	return ReportAuswerten(h.Filename, b), nil
+}
+
+func (a *App) apiWeitergeben(r *http.Request) (interface{}, error) {
+	var in struct {
+		An     string `json:"an"`
+		Text   string `json:"text"`
+		Merken bool   `json:"merken"`
+	}
+	if err := lesen(r, &in); err != nil {
+		return nil, err
+	}
+	txt, err := a.Weitergeben(r.URL.Query().Get("id"), in.An, in.Text, in.Merken)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]string{"text": txt}, nil
+}
+
+// GET-artig: suchen (aktion leer), annehmen oder ablehnen
+func (a *App) apiWeitergaben(r *http.Request) (interface{}, error) {
+	var in struct {
+		Aktion     string `json:"aktion"`
+		Schluessel string `json:"schluessel"`
+	}
+	_ = lesen(r, &in)
+	switch in.Aktion {
+	case "annehmen":
+		return a.AngebotAnnehmen(in.Schluessel)
+	case "ablehnen":
+		a.weitergabeErledigt(in.Schluessel)
+		return map[string]bool{"ok": true}, nil
+	}
+	ang, err := a.Weitergaben()
+	if err != nil {
+		return nil, err
+	}
+	if ang == nil {
+		ang = []Angebot{}
+	}
+	return ang, nil
 }

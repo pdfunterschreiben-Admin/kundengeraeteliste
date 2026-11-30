@@ -755,6 +755,7 @@ function mehrMenue(anker) {
   const l = Z.liste;
   menue(anker, [
     { text: "Listen-Einstellungen (Titel, Abgleich) …", tun: listenEinstellungen },
+    { text: "An Kollegen weitergeben …", tun: listeWeitergeben },
     { text: "Datei einlesen (empfangene Liste) …", tun: () => $("#datei-einlesen").click() },
     "-",
     { text: "Als Excel-Datei speichern", tun: () => { location.href = `/api/export?id=${encodeURIComponent(l.id)}&token=${TOKEN}`; toast("Die Excel-Datei wird in „Downloads“ gespeichert."); } },
@@ -984,13 +985,58 @@ async function importieren(auswahl) {
   } catch (e) { fehlerToast(e); }
 }
 
+async function listeWeitergeben() {
+  const l = Z.liste;
+  const bekannt = [...new Set(Z.listen.flatMap((x) => adressenZerlegen(x.empfaenger)).map((x) => x.toLowerCase()))].sort();
+  const an = await dialog({ titel: `„${l.titel}“ an Kollegen weitergeben`, html: `
+    <p>Der Kollege bekommt die Liste per Outlook. Nutzt er die Kundengeräteliste, bietet sie ihm die Liste beim nächsten Start zum Übernehmen an – mit allen Registern, Kommentaren und dem Abgleich. Sonst kann er die angehängte Excel-Datei öffnen.</p>
+    ${bekannt.length ? `<label>Bekannte Kollegen</label><div class="auswahl">${bekannt.map((x) => `<label class="schalter"><input type="checkbox" data-a="${esc(x)}"><span>${esc(x)}</span></label>`).join("")}</div>` : ""}
+    <label>E-Mail-Adresse(n) <small>${bekannt.length ? "weitere, " : ""}mehrere mit Semikolon</small></label><input class="feld" id="w-an" placeholder="v.nachname@schlueter-gabelstapler.de">
+    <label>Nachricht <small>optional</small></label><textarea class="feld" id="w-text" rows="2"></textarea>
+    <label class="schalter" style="margin-top:10px"><input type="checkbox" id="w-merken" checked><span>Künftig mit diesem Kollegen abgleichen <small>(Adresse in den Listen-Einstellungen eintragen)</small></span></label>`,
+    knoepfe: [{ text: "Abbrechen", wert: null }, { text: "Weitergeben", art: "primaer", wert: (s) => {
+      const adr = [...s.querySelectorAll("input[data-a]:checked")].map((c) => c.dataset.a).concat(adressenZerlegen($("#w-an", s).value));
+      if (!adr.length) { toast("Bitte mindestens eine E-Mail-Adresse angeben.", "fehler"); return undefined; }
+      return { an: adr.join("; "), text: $("#w-text", s).value, merken: $("#w-merken", s).checked };
+    } }] });
+  if (!an) return;
+  toast("Wird über Outlook gesendet …");
+  try {
+    const j = await api(`/api/weitergeben?id=${l.id}`, an);
+    if (an.merken) await listenLaden();
+    await hinweis("Liste weitergegeben", j.text);
+  } catch (e) { await hinweis("Weitergeben", e.message); }
+}
+
+// Von Kollegen weitergegebene Listen anbieten (still = nur melden, wenn etwas da ist)
+async function weitergabenPruefen(still) {
+  let ang = [];
+  try { ang = await api("/api/weitergaben", {}); } catch (e) { if (!still) await hinweis("Weitergegebene Listen", e.message); return; }
+  if (!ang.length) { if (!still) await hinweis("Weitergegebene Listen", "Im Posteingang liegen keine neuen Listen von Kollegen (letzte 60 Tage)."); return; }
+  let letzte = null;
+  for (const x of ang) {
+    const w = await dialog({ titel: "Liste von einem Kollegen", html: `<p><strong>${esc(x.von)}</strong>${x.adresse ? ` (${esc(x.adresse)})` : ""} hat dir am ${esc(x.zeit)} die Liste <strong>„${esc(x.titel)}“</strong> gegeben – ${x.geraete} Geräte, ${x.register} Standort(e).</p>
+      ${x.vorhanden ? "<p>Diese Liste hast du schon. Beim Übernehmen werden neuere Änderungen und neue Geräte abgeglichen (vorher Sicherung).</p>" : "<p>Beim Übernehmen wird der Kollege als Abgleich-Partner eingetragen; danach gleicht ihr über „Synchronisieren“ ab.</p>"}`,
+      knoepfe: [{ text: "Später", wert: null }, { text: "Ablehnen", wert: "ablehnen" }, { text: x.vorhanden ? "Abgleichen" : "Übernehmen", wert: "annehmen", art: "primaer" }] });
+    if (!w) continue;
+    try {
+      const r = await api("/api/weitergaben", { aktion: w, schluessel: x.schluessel });
+      if (w === "annehmen" && Array.isArray(r) && r[0]) { letzte = r[0].id; toast(`„${x.titel}“: ${r[0].text}`, "gut"); }
+    } catch (e) { fehlerToast(e); }
+  }
+  await listenLaden();
+  if (letzte) await listeOeffnen(letzte); else zeichnen();
+}
+
 async function importWahl() {
   const w = await dialog({ titel: "Excel-Listen importieren", html: `<p>Übernimm deine bisherigen Gerätelisten (.xlsm oder .xlsx) mit allen Registern, Kommentaren und den Abgleich-Einstellungen. Die Excel-Dateien selbst bleiben unverändert.</p>
     <div class="wahl"><label><input type="radio" name="iw" value="dateien" checked><b>Dateien auswählen</b><span>Eine oder mehrere Listen auswählen</span></label>
-    <label><input type="radio" name="iw" value="ordner"><b>Ganzen Ordner einlesen</b><span>Alle Excel-Listen eines Ordners, z. B. „Arbeitsprogramme“</span></label></div>`,
+    <label><input type="radio" name="iw" value="ordner"><b>Ganzen Ordner einlesen</b><span>Alle Excel-Listen eines Ordners, z. B. „Arbeitsprogramme“</span></label>
+    <label><input type="radio" name="iw" value="kollegen"><b>Von Kollegen weitergegebene Listen</b><span>Im Outlook-Posteingang nach Listen suchen, die Kollegen dir aus dem Programm geschickt haben</span></label></div>`,
     knoepfe: [{ text: "Abbrechen", wert: null }, { text: "Weiter", art: "primaer", wert: (s) => $("input[name=iw]:checked", s).value }] });
   if (w === "dateien") $("#datei-import").click();
   if (w === "ordner") importOrdner();
+  if (w === "kollegen") { toast("Posteingang wird durchsucht …"); weitergabenPruefen(false); }
 }
 
 async function importOrdner() {
@@ -1285,6 +1331,7 @@ addEventListener("keydown", (e) => {
     await listenLaden();
     zeichnen();
     updatePlanen();
+    if (Z.status && Z.status.autoSync) setTimeout(() => { if (!document.querySelector(".schleier")) weitergabenPruefen(true); }, 6000);
   } catch (e) {
     $("#haupt").innerHTML = `<div class="leerseite"><h1>Keine Verbindung</h1><p>${esc(e.message)}</p></div>`;
   }

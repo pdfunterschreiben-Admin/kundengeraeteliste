@@ -189,6 +189,8 @@ type Anhang struct {
 
 type Mail struct {
 	Absender  string
+	Adresse   string // E-Mail-Adresse des Absenders
+	Betreff   string
 	Empfangen float64
 	Anhaenge  []Anhang
 }
@@ -267,8 +269,9 @@ func OutlookAbrufen(betreff string, nach float64, tmpDir string, warten bool) ([
 				if err != nil || rt <= nach {
 					return
 				}
-				m := Mail{Empfangen: rt}
+				m := Mail{Empfangen: rt, Betreff: subj}
 				m.Absender, _ = it.Str("SenderName")
+				m.Adresse = absenderAdresse(it)
 				atts, err := it.Obj("Attachments")
 				if err == nil {
 					cnt, _ := atts.Num("Count")
@@ -503,4 +506,22 @@ func TextErkennen(bild string) (string, error) {
 		return "", errors.New("Die Texterkennung hat nicht funktioniert: " + msg)
 	}
 	return strings.TrimSpace(string(out)), nil
+}
+
+// SMTP-Adresse des Absenders (bei Exchange steht in SenderEmailAddress sonst ein interner Pfad)
+func absenderAdresse(it *Disp) string {
+	adr, _ := it.Str("SenderEmailAddress")
+	if strings.Contains(adr, "@") {
+		return adr
+	}
+	if snd, err := it.Obj("Sender"); err == nil {
+		defer snd.Release()
+		if ex, err := snd.Obj("GetExchangeUser"); err == nil && ex != nil {
+			defer ex.Release()
+			if p, err := ex.Str("PrimarySmtpAddress"); err == nil && strings.Contains(p, "@") {
+				return p
+			}
+		}
+	}
+	return ""
 }

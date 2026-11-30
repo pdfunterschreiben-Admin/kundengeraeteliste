@@ -19,6 +19,7 @@ type Einstellungen struct {
 	AutoSync      *bool  `json:"autoSync,omitempty"` // Abgleich beim Öffnen/Schließen (Standard an)
 	Vorschau      *bool  `json:"vorschau,omitempty"` // empfangene Aenderungen vor dem Uebernehmen anzeigen (Standard an)
 	Installiert   bool   `json:"installiert,omitempty"`
+	Weitergaben   []string `json:"weitergaben,omitempty"` // bereits erledigte weitergegebene Listen (Schluessel)
 }
 
 func (e Einstellungen) VorschauAn() bool { return e.Vorschau == nil || *e.Vorschau }
