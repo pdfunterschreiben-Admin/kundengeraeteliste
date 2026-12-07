@@ -7,14 +7,15 @@ import (
 )
 
 type AbgleichErgebnis struct {
-	Geraete  int      `json:"geraete"` // aktualisierte Geraete
-	Felder   int      `json:"felder"`
-	Neu      int      `json:"neu"`
-	Tabellen int      `json:"tabellen"`
-	Geloescht int     `json:"geloescht,omitempty"` // beim Kollegen geloeschte Geraete, hier entfernt
-	OhneSN   int      `json:"ohneSN,omitempty"`   // Geraete des Kollegen ohne Seriennummer (koennen nicht abgeglichen werden)
-	Doppelt  int      `json:"doppelt,omitempty"`  // Geraete des Kollegen mit gleicher SN (+Typ) wie ein anderes seiner Geraete
-	Probleme []string `json:"probleme,omitempty"` // z. B. fehlende Spalte, Register ohne Gegenstueck
+	Geraete     int      `json:"geraete"` // aktualisierte Geraete
+	Felder      int      `json:"felder"`
+	Neu         int      `json:"neu"`
+	Tabellen    int      `json:"tabellen"`
+	Geloescht   int      `json:"geloescht,omitempty"`
+	NeueSpalten []string `json:"neueSpalten,omitempty"` // beim Kollegen geloeschte Geraete, hier entfernt
+	OhneSN      int      `json:"ohneSN,omitempty"`      // Geraete des Kollegen ohne Seriennummer (koennen nicht abgeglichen werden)
+	Doppelt     int      `json:"doppelt,omitempty"`     // Geraete des Kollegen mit gleicher SN (+Typ) wie ein anderes seiner Geraete
+	Probleme    []string `json:"probleme,omitempty"`    // z. B. fehlende Spalte, Register ohne Gegenstueck
 }
 
 func (e AbgleichErgebnis) Text() string {
@@ -49,6 +50,7 @@ func (e *AbgleichErgebnis) Add(o AbgleichErgebnis) {
 	e.Tabellen += o.Tabellen
 	e.OhneSN += o.OhneSN
 	e.Geloescht += o.Geloescht
+	e.NeueSpalten = append(e.NeueSpalten, o.NeueSpalten...)
 	e.Doppelt += o.Doppelt
 	e.Probleme = append(e.Probleme, o.Probleme...)
 }
@@ -173,6 +175,15 @@ func tabelleAbgleichen(l *Liste, lo *Register, src *Register, ein *Liste, herkun
 	zIn := ein.Zeit
 	var e AbgleichErgebnis
 	e.Tabellen = 1
+	if src.Spalte(spSN) >= 0 && lo.Spalte(spSN) >= 0 {
+		// Spalten, die der Kollege zusaetzlich hat (z. B. „Softwareversion“), hier ergaenzen
+		for _, sp := range src.Spalten {
+			if strings.TrimSpace(sp) != "" && lo.Spalte(sp) < 0 && !IstFormelSpalte(sp) {
+				lo.SpalteEinfuegen(sp, "")
+				e.NeueSpalten = append(e.NeueSpalten, sp)
+			}
+		}
+	}
 	ziel := make([]int, len(src.Spalten))
 	for j, s := range src.Spalten {
 		ziel[j] = lo.Spalte(s)

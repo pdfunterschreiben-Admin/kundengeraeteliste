@@ -780,6 +780,7 @@ function mehrMenue(anker) {
     { text: "Drucken / als PDF speichern", tun: () => window.print() },
     "-",
     { text: "Sync-Protokoll", tun: protokollZeigen },
+    { text: "Spalten bearbeiten …", tun: spaltenBearbeiten },
     { text: "Liste prüfen …", tun: listePruefen },
     { text: "Sicherungen …", tun: sicherungenZeigen },
     "-",
@@ -801,6 +802,49 @@ function registerMenue(anker, i) {
       try { await api(`/api/register?id=${l.id}`, { aktion: "loeschen", index: i }); await listeOeffnen(l.id, 0); await listenLaden(); } catch (e) { fehlerToast(e); }
     } },
   ]);
+}
+
+const FESTE_SPALTEN = ["Nummer", "Typ", "Seriennummer", "Wartung", "Letzte UVV", "Nächste UVV", "Betriebsstunden"];
+
+async function spaltenBearbeiten() {
+  const l = Z.liste, reg = l.register[Z.reg], mehrere = l.register.length > 1;
+  const fest = (s) => FESTE_SPALTEN.some((f) => gleich(f, s));
+  const html = `<p>Neue Spalten (z. B. „Softwareversion“) kommen beim Abgleich automatisch auch bei den Kollegen an. Spalten, an denen das Programm hängt (Seriennummer, UVV usw.), lassen sich nicht umbenennen oder löschen.</p>
+    <h3 style="font-size:14px;margin:12px 0 6px">Neue Spalte</h3>
+    <div class="zeile2"><div><label>Name</label><input class="feld" id="sp-name" placeholder="z. B. Softwareversion"></div>
+    <div><label>einfügen hinter</label><select class="feld" id="sp-nach"><option value="">vor „Vermerk“ (bzw. am Ende)</option>${reg.spalten.filter((s) => !istFormel(s)).map((s) => `<option>${esc(s)}</option>`).join("")}</select></div></div>
+    ${mehrere ? `<label class="schalter" style="margin-top:8px"><input type="checkbox" id="sp-alle" checked><span>in allen Standorten (Registern) einfügen</span></label>` : ""}
+    <div class="reihe" style="margin-top:10px"><button class="knopf primaer" id="sp-neu" type="button">Spalte einfügen</button></div>
+    <h3 style="font-size:14px;margin:18px 0 6px">Vorhandene Spalten${mehrere ? ` in „${esc(reg.name)}“` : ""}</h3>
+    <table class="einfach"><tbody>${reg.spalten.map((s) => `<tr><td>${esc(s)}</td><td style="text-align:right;white-space:nowrap">${fest(s) ? '<small style="color:var(--leise)">fest</small>' : `<button class="knopf" type="button" data-um="${esc(s)}">Umbenennen</button> <button class="knopf" type="button" data-weg="${esc(s)}">Löschen</button>`}</td></tr>`).join("")}</tbody></table>`;
+  const aendern = async (body, d) => {
+    try {
+      await api(`/api/spalten?id=${l.id}`, Object.assign({ register: d && $("#sp-alle", d) && $("#sp-alle", d).checked ? -1 : (mehrere && !body.nurDieses ? -1 : Z.reg) }, body));
+      d && d.closest(".schleier") && d.querySelector("footer .primaer").click();
+      await listeOeffnen(l.id, Z.reg);
+      return true;
+    } catch (e) { await hinweis("Spalten bearbeiten", e.message); return false; }
+  };
+  await dialog({ titel: "Spalten bearbeiten", breit: true, html, knoepfe: [{ text: "Schließen", wert: null, art: "primaer" }],
+    beimOeffnen: (d) => {
+      $("#sp-neu", d).onclick = async () => {
+        const name = $("#sp-name", d).value.trim();
+        if (!name) return toast("Bitte einen Namen eingeben.", "fehler");
+        if (await aendern({ aktion: "hinzufuegen", name, nach: $("#sp-nach", d).value }, d)) toast(`Spalte „${name}“ eingefügt.`, "gut");
+      };
+      d.addEventListener("click", async (e) => {
+        const um = e.target.closest("[data-um]"), weg = e.target.closest("[data-weg]");
+        if (um) {
+          const neu = await dialog({ titel: "Spalte umbenennen", html: `<label>Neuer Name für „${esc(um.dataset.um)}“</label><input class="feld" id="sp-um" value="${esc(um.dataset.um)}">`,
+            beimOeffnen: (x) => { const i = $("#sp-um", x); i.focus(); i.select(); },
+            knoepfe: [{ text: "Abbrechen", wert: null }, { text: "Umbenennen", art: "primaer", wert: (x) => $("#sp-um", x).value }] });
+          if (neu && neu.trim() && neu.trim() !== um.dataset.um) await aendern({ aktion: "umbenennen", name: um.dataset.um, neu: neu.trim() }, d);
+        }
+        if (weg && (await frage("Spalte löschen?", `„${weg.dataset.weg}“ und alle Einträge darin werden aus ${mehrere ? "allen Standorten" : "der Liste"} gelöscht. Vorher wird eine Sicherung angelegt.`, "Löschen"))) {
+          await aendern({ aktion: "loeschen", name: weg.dataset.weg }, d);
+        }
+      });
+    } });
 }
 
 async function listePruefen() {

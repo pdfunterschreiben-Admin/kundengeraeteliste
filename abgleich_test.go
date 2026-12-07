@@ -164,3 +164,41 @@ func TestAbgleichWarnungen(t *testing.T) {
 	if e.OhneSN != 1 || e.Doppelt != 1 || !strings.Contains(e.Text(), "keine Seriennummer") { t.Errorf("%+v %s", e, e.Text()) }
 	if adresseOK("j.jäger@schlueter-gabelstapler.de") == nil || adresseOK("j.jaeger@schlueter-gabelstapler.de") != nil { t.Error("Umlaut") }
 }
+
+func TestSpaltenUndAbgleich(t *testing.T) {
+	ich := claas(t)
+	kol := claas(t)
+	r := kol.Register[0]
+	r.SpalteEinfuegen("Softwareversion", "Typ")
+	if r.Spalten[r.Spalte("Typ")+1] != "Softwareversion" {
+		t.Fatalf("%v", r.Spalten)
+	}
+	z := r.Zeilen[0]
+	z.Werte[r.Spalte("Softwareversion")] = Wert{T: "s", V: "V2.14"}
+	kol.ZeitSetzen(r, z, "Softwareversion", Jetzt())
+	x, _ := ListeAlsXlsx(kol, true)
+	m, _ := MappeLesen(x)
+	ein, _ := ListeAusMappe(m)
+	e := Abgleichen(ich, ein, "Kollege")
+	g := ich.Register[0]
+	if g.Spalte("Softwareversion") < 0 || len(e.NeueSpalten) != 1 {
+		t.Fatalf("Spalte nicht übernommen: %v", g.Spalten)
+	}
+	if v := g.Wert(g.Zeilen[0], "Softwareversion").V; v != "V2.14" {
+		t.Errorf("Wert %q", v)
+	}
+	for _, z := range g.Zeilen {
+		if len(z.Werte) != len(g.Spalten) && len(z.Werte) > len(g.Spalten) {
+			t.Fatal("Zeilenlänge")
+		}
+	}
+	if err := ich.SpalteUmbenennen(g, "Softwareversion", "Software"); err != nil || g.Spalte("Software") < 0 {
+		t.Fatal(err)
+	}
+	if err := ich.SpalteUmbenennen(g, spSN, "SN"); err == nil {
+		t.Error("Seriennummer umbenannt")
+	}
+	if err := ich.SpalteLoeschen(g, "Software"); err != nil || g.Spalte("Software") >= 0 {
+		t.Fatal(err)
+	}
+}

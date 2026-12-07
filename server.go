@@ -134,6 +134,7 @@ func (a *App) Handler() http.Handler {
 	api("/api/uebernehmen", a.apiUebernehmen)
 	api("/api/protokoll", a.apiProtokoll)
 	api("/api/verlauf", a.apiVerlauf)
+	api("/api/spalten", a.apiSpalten)
 	api("/api/fremdimport", a.apiFremdImport)
 	api("/api/online", a.apiOnline)
 	api("/api/anmeldung", a.apiAnmeldung)
@@ -1648,4 +1649,82 @@ func (a *App) apiFremdImport(r *http.Request) (interface{}, error) {
 	delete(a.fremd, in.Vorschlag.Token)
 	e.ID, e.Titel, e.Geraete = l.ID, l.Titel, anzahlGeraete(l)
 	return []ImportErgebnis{e}, nil
+}
+
+// Spalten einer Liste bearbeiten (Register -1 = alle Standorte)
+func (a *App) apiSpalten(r *http.Request) (interface{}, error) {
+	var in struct {
+		Aktion   string `json:"aktion"` // hinzufuegen | umbenennen | loeschen
+		Register int    `json:"register"`
+		Name     string `json:"name"`
+		Neu      string `json:"neu"`
+		Nach     string `json:"nach"`
+	}
+	if err := lesen(r, &in); err != nil {
+		return nil, err
+	}
+	a.sp.mu.Lock()
+	defer a.sp.mu.Unlock()
+	l, err := a.liste(r)
+	if err != nil {
+		return nil, err
+	}
+	var regs []*Register
+	if in.Register < 0 {
+		regs = l.Register
+	} else {
+		reg, err := a.register(l, in.Register)
+		if err != nil {
+			return nil, err
+		}
+		regs = []*Register{reg}
+	}
+	name, neu := strings.TrimSpace(in.Name), strings.TrimSpace(in.Neu)
+	if strings.ContainsAny(name+neu, "|~:") {
+		return nil, errors.New("Spaltennamen dürfen keine Zeichen | ~ : enthalten.")
+	}
+	a.sp.SicherungAnlegen(l, "vor dem Ändern der Spalten")
+	n := 0
+	for _, reg := range regs {
+		switch in.Aktion {
+		case "hinzufuegen":
+			if name == "" {
+				return nil, errors.New("Bitte einen Namen für die Spalte eingeben.")
+			}
+			if reg.Spalte(name) >= 0 {
+				continue
+			}
+			reg.SpalteEinfuegen(name, in.Nach)
+			n++
+		case "umbenennen":
+			if neu == "" {
+				return nil, errors.New("Bitte den neuen Namen eingeben.")
+			}
+			if reg.Spalte(name) < 0 {
+				continue
+			}
+			if err := l.SpalteUmbenennen(reg, name, neu); err != nil {
+				return nil, err
+			}
+			n++
+		case "loeschen":
+			if reg.Spalte(name) < 0 {
+				continue
+			}
+			if err := l.SpalteLoeschen(reg, name); err != nil {
+				return nil, err
+			}
+			n++
+		default:
+			return nil, errors.New("unbekannte Aktion")
+		}
+	}
+	if n == 0 && in.Aktion == "hinzufuegen" {
+		return nil, errors.New("Diese Spalte gibt es schon.")
+	}
+	l.SyncOffen = true
+	if err := a.sp.Speichern(l); err != nil {
+		return nil, err
+	}
+	return map[string]interface{}{"ok": true, "info": info(l)}, nil
 }
