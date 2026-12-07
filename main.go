@@ -80,7 +80,7 @@ func main() {
 	} else {
 		fmt.Println(url)
 	}
-	go app.OnlineHintergrund()
+	go func() { app.StartPruefen(); app.OnlineHintergrund() }()
 	app.Ueberwachen(fensterZu)
 }
 

@@ -270,7 +270,7 @@ async function uebersichtZeichnen(h) {
     updateBandVerbinden(h);
   api("/api/online", { aktion: "status" }).then((st) => {
     Z.online = st; const el = $("#e-online"); if (!el) return;
-    el.innerHTML = !st.eingerichtet ? "In dieser Version noch nicht eingerichtet." : st.fehler ? esc(st.fehler) : `Angemeldet über die Service-Mappe als <b>${esc(st.name || st.mail)}</b> (${esc(st.mail)}). Listen gibst du über „Mehr → Online freigeben“ frei; freigegebene Listen gleichen sich automatisch ab.`;
+    el.innerHTML = !st.eingerichtet ? "In dieser Version noch nicht eingerichtet." : st.fehler ? esc(st.fehler) : `Angemeldet als <b>${esc(st.name || st.mail)}</b> (${esc(st.mail)}). Listen gibst du über „Mehr → Online freigeben“ frei; freigegebene Listen gleichen sich automatisch und verschlüsselt ab.`;
   }).catch(() => {});
     return;
   }
@@ -920,7 +920,7 @@ async function onlineFreigeben() {
   let st = Z.online;
   try { st = Z.online = await api("/api/online", { aktion: "status" }); } catch (e) { return fehlerToast(e); }
   if (!st.eingerichtet) return hinweis("Online freigeben", "Der Online-Abgleich ist in dieser Version noch nicht eingerichtet.");
-  if (st.fehler) return hinweis("Online freigeben", st.fehler + "\n\nMelde dich in der Service-Mappe an (gleiche E-Mail-Adresse), dann klappt es hier ohne weitere Anmeldung.");
+  if (st.fehler) return hinweis("Online freigeben", st.fehler);
   let nutzer = [];
   try { nutzer = await api("/api/online", { aktion: "nutzer" }); } catch (e) { return hinweis("Online freigeben", e.message); }
   const info = (Z.listen.find((x) => x.id === l.id) || {}).onlineInfo;
@@ -928,9 +928,9 @@ async function onlineFreigeben() {
   const andere = nutzer.filter((n) => n.mail !== st.mail);
   const w = await dialog({ titel: `„${l.titel}“ online freigeben`, breit: true, html: `
     <p>Freigegebene Kollegen sehen die Liste in ihrer Kundengeräteliste. Jede Änderung wird automatisch über den Server abgeglichen – ohne Outlook und ohne „Synchronisieren“. Gelöschte Geräte werden auch bei den anderen gelöscht. Die Liste liegt verschlüsselt auf dem Server – lesen können sie nur die Programme der freigegebenen Kollegen.</p>
-    <p style="font-size:12.5px;color:var(--leise)">Angemeldet über die Service-Mappe als ${esc(st.name || st.mail)} (${esc(st.mail)}).${info && info.besitzer !== st.mail ? ` Online gestellt von ${esc(info.besitzer)}.` : ""}</p>
+    <p style="font-size:12.5px;color:var(--leise)">Angemeldet als ${esc(st.name || st.mail)} (${esc(st.mail)}).${info && info.besitzer !== st.mail ? ` Online gestellt von ${esc(info.besitzer)}.` : ""}</p>
     <input class="feld" id="o-suche" placeholder="Kollegen suchen …" style="margin-bottom:8px">
-    <div class="auswahl" id="o-liste" style="max-height:300px;overflow:auto">${andere.map((n) => `<label class="schalter" data-t="${esc((n.name + " " + n.mail).toLowerCase())}"><input type="checkbox" data-m="${esc(n.mail)}" ${schon.has(n.mail) ? "checked" : ""} ${info && info.besitzer === n.mail ? "disabled" : ""}><span>${esc(n.name)} <small style="color:var(--leise)">${esc(n.mail)}${info && info.besitzer === n.mail ? " · Besitzer" : ""}${n.pub ? "" : " · bekommt die Liste, sobald er die Kundengeräteliste (ab 1.3.0) startet"}</small></span></label>`).join("") || "<p>Noch keine weiteren Kollegen in der Service-Mappe angemeldet.</p>"}</div>`,
+    <div class="auswahl" id="o-liste" style="max-height:300px;overflow:auto">${andere.map((n) => `<label class="schalter" data-t="${esc((n.name + " " + n.mail).toLowerCase())}"><input type="checkbox" data-m="${esc(n.mail)}" ${schon.has(n.mail) ? "checked" : ""} ${info && info.besitzer === n.mail ? "disabled" : ""}><span>${esc(n.name)} <small style="color:var(--leise)">${esc(n.mail)}${info && info.besitzer === n.mail ? " · Besitzer" : ""}${n.pub ? "" : " · bekommt die Liste, sobald er die Kundengeräteliste (ab 1.3.0) startet"}</small></span></label>`).join("") || "<p>Noch keine weiteren Kollegen in der Kundengeräteliste angemeldet.</p>"}</div>`,
     beimOeffnen: (s) => { $("#o-suche", s).oninput = (e) => { const q = e.target.value.toLowerCase(); $$("#o-liste [data-t]", s).forEach((x) => (x.hidden = q && !x.dataset.t.includes(q))); }; },
     knoepfe: [{ text: "Abbrechen", wert: null }, { text: info ? "Freigaben speichern" : "Online stellen und freigeben", art: "primaer", wert: (s) => [...s.querySelectorAll("input[data-m]:checked:not(:disabled)")].map((c) => c.dataset.m) }] });
   if (!w) return;
@@ -1411,8 +1411,52 @@ addEventListener("keydown", (e) => {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "p" && Z.ansicht === "liste") { /* Browser-Druck */ }
 });
 
+// ----- Anmeldung (Name + E-Mail, Code per E-Mail) -----
+function anmeldenZeigen(st) {
+  return new Promise((fertig) => {
+    let el = $("#anmelde-seite");
+    if (!el) { el = document.createElement("div"); el.id = "anmelde-seite"; document.body.appendChild(el); }
+    const zeichne = (s, fehler) => {
+      if (s.gesperrt) {
+        el.innerHTML = `<div class="anmelde-karte"><img src="icon.png" alt=""><h1>Zugang gesperrt</h1><p>Dein Zugang zur Kundengeräteliste ist gesperrt. Bitte wende dich an den Administrator.</p></div>`;
+        return;
+      }
+      const code = !!s.codeAn;
+      el.innerHTML = `<form class="anmelde-karte" autocomplete="on"><img src="icon.png" alt=""><h1>Kundengeräteliste</h1>
+        ${code ? `<p>Wir haben einen 6-stelligen Code an <b>${esc(s.codeAn)}</b> gesendet. Trag ihn hier ein.</p>
+          <label>Code aus der E-Mail</label><input class="feld code" id="a-code" inputmode="numeric" maxlength="7" autocomplete="one-time-code" placeholder="123456">
+          <button class="knopf primaer" type="submit">Bestätigen</button>
+          <div class="anmelde-links"><button type="button" class="link" id="a-neu">Code neu senden</button><button type="button" class="link" id="a-andere">Andere E-Mail-Adresse</button></div>`
+        : `<p>Bitte melde dich einmal mit deinem Namen und deiner Firmen-E-Mail an. Du bekommst einen Code per E-Mail.</p>
+          <label>Vor- und Nachname</label><input class="feld" id="a-name" autocomplete="name" value="${esc(s.name || "")}" placeholder="Max Mustermann">
+          <label>E-Mail</label><input class="feld" id="a-mail" type="email" autocomplete="email" value="${esc(s.mail || "")}" placeholder="m.mustermann@schlueter-gabelstapler.de">
+          <button class="knopf primaer" type="submit">Code senden</button>`}
+        <p class="anmelde-fehler">${esc(fehler || "")}</p></form>`;
+      const f = $("form", el), btn = $("button[type=submit]", el);
+      (code ? $("#a-code", el) : ($("#a-name", el).value ? $("#a-mail", el) : $("#a-name", el))).focus();
+      f.onsubmit = async (e) => {
+        e.preventDefault();
+        knopfLaedt(btn, true, code ? "Prüfe …" : "Sende …");
+        try {
+          const n = code ? await api("/api/anmeldung", { aktion: "bestaetigen", code: $("#a-code", el).value })
+            : await api("/api/anmeldung", { aktion: "registrieren", name: $("#a-name", el).value, mail: $("#a-mail", el).value });
+          if (!n.noetig) { el.remove(); toast(`Angemeldet als ${n.name}.`, "gut"); fertig(); return; }
+          zeichne(n);
+        } catch (er) { knopfLaedt(btn, false); $(".anmelde-fehler", el).textContent = er.message; }
+      };
+      if (code) {
+        $("#a-neu", el).onclick = async () => { try { await api("/api/anmeldung", { aktion: "registrieren", name: s.name, mail: s.codeAn }); toast("Neuer Code gesendet.", "gut"); } catch (er) { $(".anmelde-fehler", el).textContent = er.message; } };
+        $("#a-andere", el).onclick = async () => { zeichne(await api("/api/anmeldung", { aktion: "aendern" })); };
+      }
+    };
+    zeichne(st);
+  });
+}
+
 (async function start() {
   try {
+    const anm = await api("/api/anmeldung", { aktion: "status" });
+    if (anm.noetig) await anmeldenZeigen(anm);
     await statusLaden();
     api("/api/ping", {}).catch(() => {});
     api("/api/online", { aktion: "status" }).then((s) => { Z.online = s; }).catch(() => {});

@@ -11,9 +11,9 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -60,7 +60,7 @@ type OnlineNutzer struct {
 	Mail string `json:"mail"`
 }
 
-// Anmeldung der Service-Mappe auf diesem Rechner
+// Anmeldung dieses Rechners (eigene Anmeldung der Kundengeraeteliste)
 func onlineAnmeldung() (OnlineNutzer, error) {
 	if p := os.Getenv("KGL_ANMELDUNG"); p != "" { // nur fuer Tests: "id|mail|name"
 		t := strings.SplitN(p, "|", 3)
@@ -69,18 +69,14 @@ func onlineAnmeldung() (OnlineNutzer, error) {
 		}
 		return OnlineNutzer{ID: t[0], Mail: t[1], Name: t[2]}, nil
 	}
-	var s struct {
-		User *struct {
-			ID    string `json:"id"`
-			Name  string `json:"name"`
-			Email string `json:"email"`
-		} `json:"user"`
+	a := anmeldungLesen()
+	if !a.Bestaetigt || a.Mail == "" {
+		return OnlineNutzer{}, errors.New("Bitte zuerst in der Kundengeräteliste anmelden (Name, E-Mail und Code).")
 	}
-	b, err := os.ReadFile(filepath.Join(os.Getenv("APPDATA"), "PDF Unterschreiben", "einstellungen.json"))
-	if err != nil || json.Unmarshal(b, &s) != nil || s.User == nil || s.User.ID == "" || s.User.Email == "" {
-		return OnlineNutzer{}, errors.New("Für den Online-Abgleich musst du auf diesem Rechner in der Service-Mappe angemeldet sein.")
+	if a.Gesperrt {
+		return OnlineNutzer{}, errors.New("Dein Zugang ist gesperrt.")
 	}
-	return OnlineNutzer{ID: s.User.ID, Name: s.User.Name, Mail: strings.ToLower(strings.TrimSpace(s.User.Email))}, nil
+	return OnlineNutzer{ID: a.ID, Name: a.Name, Mail: a.Mail}, nil
 }
 
 type onlineAntwort struct {
@@ -483,6 +479,8 @@ func (a *App) OnlineNeue() ([]string, error) {
 }
 
 // OnlineHintergrund: alle Online-Listen regelmaessig abgleichen; geaenderte schneller.
+var hintergrundLaeuft atomic.Bool
+
 func (a *App) OnlineHintergrund() {
 	if onlineURL() == "" {
 		return
@@ -490,6 +488,10 @@ func (a *App) OnlineHintergrund() {
 	if _, err := onlineAnmeldung(); err != nil {
 		return
 	}
+	if !hintergrundLaeuft.CompareAndSwap(false, true) {
+		return
+	}
+	defer hintergrundLaeuft.Store(false)
 	_, _ = onlineAnfrage("hallo", nil) // oeffentlichen Schluessel dieses Rechners melden
 	letzteSuche := time.Time{}
 	letzterAbgleich := map[string]time.Time{}

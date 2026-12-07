@@ -287,3 +287,16 @@ table.vorschau td.neu { font-weight: 600; color: #1d6b3a; }
 .liste-eintrag .wolke svg { width: 15px; height: 15px; fill: #8fb4d9; }
 .liste-eintrag .wolke.fehler svg { fill: #e08a3c; }
 .online-marke { color: #2d6aa6; font-weight: 600; }
+
+/* Anmeldung */
+#anmelde-seite { position: fixed; inset: 0; z-index: 1000; display: grid; place-items: center; background: var(--seite, #1e2228); }
+#anmelde-seite .anmelde-karte { width: min(420px, calc(100vw - 32px)); background: #fff; border-radius: 14px; padding: 28px 28px 18px; box-shadow: 0 20px 60px rgba(0,0,0,.35); display: grid; gap: 6px; }
+#anmelde-seite .anmelde-karte img { width: 56px; height: 56px; justify-self: center; }
+#anmelde-seite h1 { text-align: center; font-size: 20px; margin: 4px 0 6px; }
+#anmelde-seite p { margin: 0 0 8px; color: #3a3f47; font-size: 14px; }
+#anmelde-seite label { font-size: 12.5px; color: #5b616b; margin-top: 6px; }
+#anmelde-seite .feld.code { font-size: 22px; letter-spacing: .3em; text-align: center; }
+#anmelde-seite .knopf.primaer { margin-top: 12px; justify-content: center; }
+#anmelde-seite .anmelde-links { display: flex; justify-content: space-between; margin-top: 8px; }
+#anmelde-seite .link { background: none; border: 0; color: var(--rot-marke, #c8102e); cursor: pointer; font-size: 13px; padding: 4px 0; }
+#anmelde-seite .anmelde-fehler { color: var(--rot-marke, #c8102e); min-height: 1.2em; font-size: 13px; margin-top: 6px; }

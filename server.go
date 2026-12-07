@@ -134,6 +134,7 @@ func (a *App) Handler() http.Handler {
 	api("/api/protokoll", a.apiProtokoll)
 	api("/api/verlauf", a.apiVerlauf)
 	api("/api/online", a.apiOnline)
+	api("/api/anmeldung", a.apiAnmeldung)
 	api("/api/weitergeben", a.apiWeitergeben)
 	api("/api/weitergaben", a.apiWeitergaben)
 	api("/api/reportgeraet", a.apiReportGeraet)
@@ -1518,4 +1519,33 @@ func (a *App) apiOnline(r *http.Request) (interface{}, error) {
 		return m, nil
 	}
 	return nil, errors.New("unbekannte Aktion")
+}
+
+func (a *App) apiAnmeldung(r *http.Request) (interface{}, error) {
+	var in struct {
+		Aktion string `json:"aktion"`
+		Name   string `json:"name"`
+		Mail   string `json:"mail"`
+		Code   string `json:"code"`
+	}
+	if err := lesen(r, &in); err != nil {
+		return nil, err
+	}
+	switch in.Aktion {
+	case "registrieren":
+		if err := a.Registrieren(in.Name, in.Mail); err != nil {
+			return nil, err
+		}
+	case "bestaetigen":
+		if err := a.Bestaetigen(in.Code); err != nil {
+			return nil, err
+		}
+	case "aendern":
+		an := anmeldungLesen()
+		an.CodeAn = ""
+		_ = anmeldungSchreiben(an)
+	}
+	an := anmeldungLesen()
+	return map[string]interface{}{"name": an.Name, "mail": an.Mail, "bestaetigt": an.Bestaetigt, "gesperrt": an.Gesperrt,
+		"codeAn": an.CodeAn, "noetig": AnmeldungNoetig()}, nil
 }

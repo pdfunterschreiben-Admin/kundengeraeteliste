@@ -1,14 +1,15 @@
 // Kundengeräteliste – Server für den Online-Abgleich
 // Eigenes Apps-Script-Projekt (getrennt vom Server der Service-Mappe).
-// Anmeldung: die Service-Mappe-Anmeldung des Rechners (Rechner-ID + E-Mail) wird in deren Tabelle „Nutzer“ geprüft
-// (nur lesen). Listen liegen VERSCHLÜSSELT im Drive-Ordner „Kundengeräteliste Server“; die Übersicht im Blatt „Listen“.
+// Anmeldung: eigene Anmeldung der Kundengeräteliste (Name + E-Mail, Bestätigungscode per E-Mail), Blatt „Nutzer“.
+// Listen liegen VERSCHLÜSSELT im Drive-Ordner „Kundengeräteliste Server“; die Übersicht im Blatt „Listen“.
 // Verschlüsselung: Jede Liste hat einen eigenen Schlüssel, den nur die Programme der freigegebenen Kollegen kennen.
 // Er liegt hier nur „verpackt“ mit dem öffentlichen Schlüssel jedes Rechners – der Server kann weder Inhalt noch Titel lesen.
 //
 // Bereitstellen: Bereitstellen → Neue Bereitstellung → Web-App, Ausführen als: Ich, Zugriff: Jeder.
-// Vorher einmal einrichten() im Editor ausführen (Berechtigungen für Tabelle und Drive).
+// Vorher einmal einrichten() im Editor ausführen (Berechtigungen für Tabelle, Drive und E-Mail).
 
-const SM_TABELLE = '1i7jifCaffYGLXdDVSidWPqHbZTkaWhAF6_wVwN3H0NA';  // Tabelle der Service-Mappe (Blatt „Nutzer“)
+const APP_NAME = 'Kundengeräteliste';
+const CODE_MINUTEN = 30;
 const DOMAIN = 'schlueter-gabelstapler.de';
 const ADMIN_MAILS = ['b.stockey@hotmail.de'];
 const ORDNER = 'Kundengeräteliste Server';
@@ -18,6 +19,10 @@ function doPost(e) {
   let d;
   try { d = JSON.parse(e.postData.contents); } catch (x) { return out({ ok: false, error: 'Ungültige Anfrage.' }); }
   try {
+    const ak = String(d.aktion || '');
+    if (ak === 'registrieren') return out(registrieren(d));
+    if (ak === 'bestaetigen') return out(bestaetigen(d));
+    if (ak === 'start') return out(startPruefen(d));
     const nutzer = anmelden(d);
     if (d.pub) pubMerken(nutzer, d.pub);
     switch (String(d.aktion || '')) {
@@ -42,37 +47,116 @@ function out(o) { return ContentService.createTextOutput(JSON.stringify(o)).setM
 
 function clean(v, max) { return String(v == null ? '' : v).slice(0, max).trim(); }
 
-// ---------- Anmeldung über die Service-Mappe ----------
+// ---------- Anmeldung (Blatt „Nutzer“: Name | E-Mail | Rechner-ID | Version | Erste Anmeldung | Zuletzt aktiv | Freigeschaltet | Gesperrt (ja)) ----------
+function nutzerBlatt() {
+  const ss = blatt().getParent();
+  let s = ss.getSheetByName('Nutzer');
+  if (!s) {
+    s = ss.insertSheet('Nutzer', 0);
+    s.appendRow(['Name', 'E-Mail', 'Rechner-ID', 'Version', 'Erste Anmeldung', 'Zuletzt aktiv', 'Freigeschaltet', 'Gesperrt (ja)']);
+    s.setFrozenRows(1);
+  }
+  return s;
+}
+
+function nutzerZeile(s, id) {
+  const n = s.getLastRow() - 1;
+  if (n < 1) return -1;
+  const v = s.getRange(2, 3, n, 1).getValues();
+  for (let i = 0; i < v.length; i++) if (String(v[i][0]) === id) return i + 2;
+  return -1;
+}
+
+function mailErlaubt(mail) {
+  return ADMIN_MAILS.indexOf(mail) >= 0 || (/^[a-z0-9.\-_]+@/.test(mail) && mail.endsWith('@' + DOMAIN));
+}
+
+function registrieren(d) {
+  const id = clean(d.id, 64), name = clean(d.name, 100), mail = clean(d.email, 150).toLowerCase();
+  if (!/^[A-Za-z0-9_\-]{16,64}$/.test(id)) return { ok: false, error: 'Ungültige Rechner-ID.' };
+  if (name.length < 3) return { ok: false, error: 'Bitte Vor- und Nachnamen eintragen.' };
+  if (!mailErlaubt(mail)) return { ok: false, error: 'Nur E-Mail-Adressen von ' + DOMAIN + ' sind erlaubt.' };
+  const lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    const s = nutzerBlatt(), now = new Date();
+    let row = nutzerZeile(s, id);
+    if (row < 0) { s.appendRow([name, mail, id, "'" + clean(d.version, 20), now, now, 'nein', '']); row = s.getLastRow(); }
+    else s.getRange(row, 1, 1, 7).setValues([[name, mail, id, "'" + clean(d.version, 20), s.getRange(row, 5).getValue() || now, now, 'nein']]);
+    const p = PropertiesService.getScriptProperties();
+    const alt = JSON.parse(p.getProperty('code_' + id) || 'null');
+    if (alt && alt.mail === mail && Date.now() - alt.gesendet < 60000) return { ok: false, error: 'Der Code wurde gerade gesendet. Bitte eine Minute warten.' };
+    const code = String(Math.floor(100000 + Math.random() * 900000));
+    p.setProperty('code_' + id, JSON.stringify({ code: code, mail: mail, exp: Date.now() + CODE_MINUTEN * 60000, tries: 0, gesendet: Date.now() }));
+    CacheService.getScriptCache().remove('n_' + id);
+    MailApp.sendEmail({
+      to: mail,
+      subject: 'Dein Bestätigungscode für die ' + APP_NAME + ': ' + code,
+      body: 'Hallo ' + name + ',\n\ndein Bestätigungscode für die ' + APP_NAME + ' lautet:\n\n    ' + code +
+        '\n\nTrag ihn im Programm ein. Der Code ist ' + CODE_MINUTEN + ' Minuten gültig.\n\n' +
+        'Falls du dich nicht angemeldet hast, kannst du diese E-Mail ignorieren.\n\nViele Grüße\n' + APP_NAME,
+      name: APP_NAME
+    });
+    return { ok: true, gesendet: true };
+  } finally { lock.releaseLock(); }
+}
+
+function bestaetigen(d) {
+  const id = clean(d.id, 64), mail = clean(d.email, 150).toLowerCase();
+  const p = PropertiesService.getScriptProperties(), raw = p.getProperty('code_' + id);
+  if (!raw) return { ok: false, error: 'Bitte zuerst einen Code anfordern.' };
+  const c = JSON.parse(raw);
+  if (Date.now() > c.exp) { p.deleteProperty('code_' + id); return { ok: false, error: 'Der Code ist abgelaufen. Bitte „Code neu senden“.' }; }
+  if (c.mail !== mail) return { ok: false, error: 'Der Code gehört zu einer anderen E-Mail-Adresse.' };
+  if (String(d.code || '').replace(/\s/g, '') !== c.code) {
+    c.tries++;
+    if (c.tries >= 5) { p.deleteProperty('code_' + id); return { ok: false, error: 'Zu viele Fehlversuche. Bitte „Code neu senden“.' }; }
+    p.setProperty('code_' + id, JSON.stringify(c));
+    return { ok: false, error: 'Der Code stimmt nicht.' };
+  }
+  p.deleteProperty('code_' + id);
+  const s = nutzerBlatt(), row = nutzerZeile(s, id);
+  if (row < 0) return { ok: false, error: 'Bitte neu anmelden.' };
+  s.getRange(row, 7).setValue('ja');
+  const r = s.getRange(row, 1, 1, 8).getValues()[0];
+  return { ok: true, bestaetigt: true, gesperrt: String(r[7]).trim().toLowerCase() === 'ja', name: String(r[0]) };
+}
+
+// Beim Programmstart: Stand der Anmeldung (bestätigt / gesperrt) und „Zuletzt aktiv“
+function startPruefen(d) {
+  const id = clean(d.id, 64), mail = clean(d.email, 150).toLowerCase();
+  const s = nutzerBlatt(), row = nutzerZeile(s, id);
+  if (row < 0) return { ok: true, bekannt: false };
+  const r = s.getRange(row, 1, 1, 8).getValues()[0];
+  s.getRange(row, 4).setValue("'" + clean(d.version, 20));
+  s.getRange(row, 6).setValue(new Date());
+  return { ok: true, bekannt: String(r[1]).trim().toLowerCase() === mail, bestaetigt: String(r[6]).toLowerCase() === 'ja' && String(r[1]).trim().toLowerCase() === mail,
+    gesperrt: String(r[7]).trim().toLowerCase() === 'ja' };
+}
+
 function anmelden(d) {
   const id = clean(d.id, 64), mail = clean(d.email, 150).toLowerCase();
-  if (!id || !mail) throw new Error('Bitte zuerst in der Service-Mappe anmelden.');
-  const cache = CacheService.getScriptCache(), ck = 'n_' + Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, id + '|' + mail));
+  if (!id || !mail) throw new Error('Bitte zuerst in der Kundengeräteliste anmelden.');
+  const cache = CacheService.getScriptCache(), ck = 'n_' + id;
   const c = cache.get(ck);
-  if (c) return JSON.parse(c);
-  const s = SpreadsheetApp.openById(SM_TABELLE).getSheetByName('Nutzer');
-  const n = s.getLastRow() - 1;
-  if (n < 1) throw new Error('Bitte zuerst in der Service-Mappe anmelden.');
-  const v = s.getRange(2, 1, n, 8).getValues();
-  for (let i = 0; i < v.length; i++) {
-    if (String(v[i][2]) !== id) continue;
-    if (String(v[i][1]).trim().toLowerCase() !== mail) break;
-    if (String(v[i][7]).trim().toLowerCase() === 'ja') throw new Error('Dein Zugang ist gesperrt.');
-    if (String(v[i][6]).trim().toLowerCase() !== 'ja') throw new Error('Deine Anmeldung in der Service-Mappe ist noch nicht freigeschaltet.');
-    const nu = { name: String(v[i][0]).trim() || mail, mail: mail };
-    cache.put(ck, JSON.stringify(nu), 600);
-    return nu;
-  }
-  throw new Error('Bitte in der Service-Mappe neu anmelden.');
+  if (c) { const x = JSON.parse(c); if (x.mail === mail) return x; }
+  const s = nutzerBlatt(), row = nutzerZeile(s, id);
+  if (row < 0) throw new Error('Bitte in der Kundengeräteliste neu anmelden.');
+  const r = s.getRange(row, 1, 1, 8).getValues()[0];
+  if (String(r[1]).trim().toLowerCase() !== mail) throw new Error('Bitte in der Kundengeräteliste neu anmelden.');
+  if (String(r[7]).trim().toLowerCase() === 'ja') throw new Error('Dein Zugang ist gesperrt.');
+  if (String(r[6]).trim().toLowerCase() !== 'ja') throw new Error('Deine Anmeldung ist noch nicht bestätigt.');
+  const nu = { name: String(r[0]).trim() || mail, mail: mail };
+  cache.put(ck, JSON.stringify(nu), 600);
+  return nu;
 }
 
 function alleNutzer() {
-  const s = SpreadsheetApp.openById(SM_TABELLE).getSheetByName('Nutzer');
-  const n = s.getLastRow() - 1, seen = {}, outL = [], pubs = allePubs();
+  const s = nutzerBlatt(), n = s.getLastRow() - 1, seen = {}, outL = [], pubs = allePubs();
   if (n < 1) return outL;
   s.getRange(2, 1, n, 8).getValues().forEach(function (r) {
     const m = String(r[1]).trim().toLowerCase();
     if (!m || seen[m] || String(r[6]).trim().toLowerCase() !== 'ja' || String(r[7]).trim().toLowerCase() === 'ja') return;
-    if (!m.endsWith('@' + DOMAIN) && ADMIN_MAILS.indexOf(m) < 0) return;
     seen[m] = true;
     outL.push({ name: String(r[0]).trim(), mail: m, pub: pubs[m] || '' });
   });
@@ -286,8 +370,7 @@ function einrichten() {
     DriveApp.getFileById(ss.getId()).moveTo(DriveApp.getFolderById(p.getProperty('ordner')));
     p.setProperty('tabelle', ss.getId());
   }
-  // Zugriff auf die Tabelle der Service-Mappe prüfen
-  const n = SpreadsheetApp.openById(SM_TABELLE).getSheetByName('Nutzer');
-  if (!n) throw new Error('Blatt „Nutzer“ der Service-Mappe nicht gefunden.');
-  Logger.log('Eingerichtet. Nutzer in der Service-Mappe: ' + (n.getLastRow() - 1));
+  nutzerBlatt();
+  MailApp.getRemainingDailyQuota();   // fragt die Berechtigung zum Senden der Bestätigungscodes ab
+  Logger.log('Eingerichtet. E-Mails heute noch möglich: ' + MailApp.getRemainingDailyQuota());
 }
