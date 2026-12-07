@@ -14,12 +14,13 @@ import (
 const SicherungenBehalten = 30
 
 type Einstellungen struct {
-	ReportOrdner  string `json:"reportOrdner,omitempty"`
-	Testversionen bool   `json:"testversionen,omitempty"`
-	AutoSync      *bool  `json:"autoSync,omitempty"` // Abgleich beim Öffnen/Schließen (Standard an)
-	Vorschau      *bool  `json:"vorschau,omitempty"` // empfangene Aenderungen vor dem Uebernehmen anzeigen (Standard an)
-	Installiert   bool   `json:"installiert,omitempty"`
-	Weitergaben   []string `json:"weitergaben,omitempty"` // bereits erledigte weitergegebene Listen (Schluessel)
+	ReportOrdner  string                       `json:"reportOrdner,omitempty"`
+	Testversionen bool                         `json:"testversionen,omitempty"`
+	AutoSync      *bool                        `json:"autoSync,omitempty"` // Abgleich beim Öffnen/Schließen (Standard an)
+	Vorschau      *bool                        `json:"vorschau,omitempty"` // empfangene Aenderungen vor dem Uebernehmen anzeigen (Standard an)
+	Installiert   bool                         `json:"installiert,omitempty"`
+	Weitergaben   []string                     `json:"weitergaben,omitempty"`   // bereits erledigte weitergegebene Listen (Schluessel)
+	FremdVorlagen map[string]map[string]string `json:"fremdVorlagen,omitempty"` // gemerkte Spalten-Zuordnungen fremder Listen
 }
 
 func (e Einstellungen) VorschauAn() bool { return e.Vorschau == nil || *e.Vorschau }
@@ -125,11 +126,11 @@ func (s *Speicher) Loeschen(id string) error {
 // ---------- Sicherungen ----------
 
 type Sicherung struct {
-	Datei  string `json:"datei"`
-	Zeit   string `json:"zeit"`
-	Grund  string `json:"grund"`
-	Titel  string `json:"titel"`
-	Geraete int   `json:"geraete"`
+	Datei   string `json:"datei"`
+	Zeit    string `json:"zeit"`
+	Grund   string `json:"grund"`
+	Titel   string `json:"titel"`
+	Geraete int    `json:"geraete"`
 }
 
 type sicherungsDatei struct {

@@ -264,7 +264,7 @@ async function uebersichtZeichnen(h) {
       <h1>Willkommen in der Kundengeräteliste</h1>
       <p>Hier verwaltest du die Geräte deiner Kunden mit Wartung, UVV-Terminen und Betriebsstunden. Übernimm deine bisherigen Excel-Gerätelisten oder lege eine neue an.</p>
       <div class="reihe"><button class="knopf primaer" id="l-import">Excel-Listen importieren</button><button class="knopf" id="l-neu">Neue Geräteliste</button></div>
-      <p style="margin-top:18px;font-size:13px">Tipp: Du kannst die .xlsm-Dateien auch einfach ins Fenster ziehen.</p></div>`;
+      <p style="margin-top:18px;font-size:13px">Tipp: Du kannst Excel-Dateien (auch anders aufgebaute) einfach ins Fenster ziehen.</p></div>`;
     $("#l-import").onclick = importWahl;
     $("#l-neu").onclick = neueListe;
     updateBandVerbinden(h);
@@ -1102,7 +1102,7 @@ async function weitergabenPruefen(still) {
 }
 
 async function importWahl() {
-  const w = await dialog({ titel: "Excel-Listen importieren", html: `<p>Übernimm deine bisherigen Gerätelisten (.xlsm oder .xlsx) mit allen Registern, Kommentaren und den Abgleich-Einstellungen. Die Excel-Dateien selbst bleiben unverändert.</p>
+  const w = await dialog({ titel: "Excel-Listen importieren", html: `<p>Übernimm deine bisherigen Gerätelisten (.xlsm oder .xlsx) mit allen Registern, Kommentaren und den Abgleich-Einstellungen. Anders aufgebaute Listen (auch .csv) gehen auch – dann ordnest du einmal die Spalten zu. Die Dateien selbst bleiben unverändert.</p>
     <div class="wahl"><label><input type="radio" name="iw" value="dateien" checked><b>Dateien auswählen</b><span>Eine oder mehrere Listen auswählen</span></label>
     <label><input type="radio" name="iw" value="ordner"><b>Ganzen Ordner einlesen</b><span>Alle Excel-Listen eines Ordners, z. B. „Arbeitsprogramme“</span></label>
     <label><input type="radio" name="iw" value="kollegen"><b>Von Kollegen weitergegebene Listen</b><span>Im Outlook-Posteingang nach Listen suchen, die Kollegen dir aus dem Programm geschickt haben</span></label></div>`,
@@ -1138,11 +1138,58 @@ async function importErgebnisse(erg, dateien) {
         r2 = (await api("/api/import", f2))[0];
       }
       toast(`${r2.titel}: ${r2.text}`, "gut"); letzte = r2.id;
+    } else if (e.status === "fremd") {
+      const r2 = await fremdZuordnen(e.fremd);
+      if (r2) { toast(`${r2.titel}: ${r2.geraete} Geräte übernommen.`, "gut"); letzte = r2.id; }
     } else if (e.status === "fehler") toast(`${e.datei}: ${e.text}`, "fehler");
     else { toast(`${e.titel}: ${e.geraete} Geräte übernommen.`, "gut"); letzte = e.id; }
   }
   await listenLaden();
   if (letzte) await listeOeffnen(letzte); else zeichnen();
+}
+
+const FREMD_ZIELE = ["Nummer", "Typ", "Seriennummer", "Hersteller", "Baujahr", "Kunde", "Bereich", "Anbaugerät", "Wartung", "Letzte UVV", "Nächste UVV", "Betriebsstunden", "Info durchgeführte Arbeiten", "Vermerk"];
+
+// Fremde Liste: Spalten zuordnen und übernehmen. Gibt das Import-Ergebnis zurück (oder null).
+async function fremdZuordnen(v) {
+  const optionen = (ziel) => `<option value="" ${ziel === "" ? "selected" : ""}>– weglassen –</option><option value="+" ${ziel === "+" ? "selected" : ""}>als eigene Spalte übernehmen</option>`
+    + FREMD_ZIELE.map((z) => `<option value="${esc(z)}" ${ziel === z ? "selected" : ""}>${esc(z)}${z === "Nächste UVV" ? " (→ Letzte UVV = 12 Monate vorher)" : ""}</option>`).join("");
+  const html = `<p>„${esc(v.datei)}“ ist anders aufgebaut als eure Gerätelisten. Prüf bitte, welche Spalte wohin gehört${v.bekannt ? " – die Zuordnung von einer früheren Liste gleichen Aufbaus ist schon eingetragen" : ""}. Pflicht ist nur die <b>Seriennummer</b>.</p>
+    <label>Name der Liste</label><input class="feld" id="f-titel" value="${esc(v.titel)}">
+    <label>Übernehmen als</label><select class="feld" id="f-ziel"><option value="">neue Liste</option>${Z.listen.map((l) => `<option value="${esc(l.id)}">mit „${esc(l.titel)}“ abgleichen</option>`).join("")}</select>
+    ${v.blaetter.map((b, bi) => `<div class="fremd-blatt" data-b="${bi}">
+      <label class="schalter" style="margin:14px 0 4px"><input type="checkbox" data-aktiv ${b.aktiv ? "checked" : ""}><span><b>Blatt „${esc(b.blatt)}“</b> – Überschriften in Zeile ${b.kopfzeile}, ${b.geraete} Zeile(n) mit Daten</span></label>
+      <div class="fremd-inhalt"><label>Name des Standorts (Register)</label><input class="feld" data-register value="${esc(b.register)}">
+      <table class="einfach vorschau"><thead><tr><th>Spalte in der Datei</th><th>Beispiele</th><th>Spalte im Programm</th></tr></thead><tbody>
+      ${b.spalten.map((s, si) => `<tr><td><b>${esc(s.name)}</b></td><td style="color:var(--leise)">${esc((s.beispiele || []).join(" · "))}</td><td><select class="feld" data-s="${si}">${optionen(s.ziel)}</select></td></tr>`).join("")}
+      </tbody></table></div></div>`).join("")}`;
+  const erg = await dialog({ titel: "Andere Liste einlesen", breit: true, html,
+    beimOeffnen: (d) => {
+      const sicht = () => $$(".fremd-blatt", d).forEach((x) => { $(".fremd-inhalt", x).hidden = !$("[data-aktiv]", x).checked; });
+      d.addEventListener("change", (e) => {
+        if (e.target.matches("[data-aktiv]")) sicht();
+        // jede Programm-Spalte nur einmal pro Blatt
+        if (e.target.matches("select[data-s]") && e.target.value && e.target.value !== "+") {
+          $$("select[data-s]", e.target.closest(".fremd-blatt")).forEach((s) => { if (s !== e.target && s.value === e.target.value) s.value = "+"; });
+        }
+      });
+      sicht();
+    },
+    knoepfe: [{ text: "Abbrechen", wert: null }, { text: "Übernehmen", art: "primaer", wert: (d) => {
+      const nv = JSON.parse(JSON.stringify(v));
+      nv.titel = $("#f-titel", d).value.trim();
+      $$(".fremd-blatt", d).forEach((x) => {
+        const b = nv.blaetter[+x.dataset.b];
+        b.aktiv = $("[data-aktiv]", x).checked;
+        b.register = $("[data-register]", x).value.trim() || b.blatt;
+        $$("select[data-s]", x).forEach((s) => { b.spalten[+s.dataset.s].ziel = s.value; });
+      });
+      if (!nv.blaetter.some((b) => b.aktiv)) { toast("Bitte mindestens ein Blatt auswählen.", "fehler"); return undefined; }
+      if (!nv.blaetter.some((b) => b.aktiv && b.spalten.some((s) => s.ziel === "Seriennummer"))) { toast("Bitte die Spalte mit der Seriennummer zuordnen.", "fehler"); return undefined; }
+      return { vorschlag: nv, ziel: $("#f-ziel", d).value };
+    } }] });
+  if (!erg) return null;
+  try { return (await api("/api/fremdimport", erg))[0]; } catch (e) { await hinweis("Andere Liste einlesen", e.message); return null; }
 }
 
 async function einlesen(datei) {
@@ -1403,8 +1450,8 @@ addEventListener("dragleave", () => { if (--ziehZaehler <= 0) { ziehZaehler = 0;
 addEventListener("dragover", (e) => e.preventDefault());
 addEventListener("drop", (e) => {
   e.preventDefault(); ziehZaehler = 0; $("#ablage").hidden = true;
-  const f = [...e.dataTransfer.files].filter((x) => /\.xls[xm]$/i.test(x.name));
-  if (f.length) importieren(f); else if (e.dataTransfer.files.length) toast("Bitte .xlsm- oder .xlsx-Dateien ablegen.", "fehler");
+  const f = [...e.dataTransfer.files].filter((x) => /\.(xls[xm]?|csv)$/i.test(x.name));
+  if (f.length) importieren(f); else if (e.dataTransfer.files.length) toast("Bitte Excel- (.xlsm/.xlsx) oder CSV-Dateien ablegen.", "fehler");
 });
 addEventListener("keydown", (e) => {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f" && Z.ansicht === "liste") { const s = $("#suche") || $("#rf"); if (s) { e.preventDefault(); s.focus(); s.select(); } }

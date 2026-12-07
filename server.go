@@ -33,6 +33,7 @@ type App struct {
 	angebote    map[string]Angebot // von Kollegen weitergegebene Listen
 	meldungen   []string           // Hinweise aus dem Online-Abgleich fuer die Oberflaeche
 	stand       int                // zaehlt hoch, wenn sich Listen im Hintergrund geaendert haben
+	fremd       map[string]*xMappe // fremde Listen, die auf die Spalten-Zuordnung warten
 	ende        sync.Once
 }
 
@@ -133,6 +134,7 @@ func (a *App) Handler() http.Handler {
 	api("/api/uebernehmen", a.apiUebernehmen)
 	api("/api/protokoll", a.apiProtokoll)
 	api("/api/verlauf", a.apiVerlauf)
+	api("/api/fremdimport", a.apiFremdImport)
 	api("/api/online", a.apiOnline)
 	api("/api/anmeldung", a.apiAnmeldung)
 	api("/api/weitergeben", a.apiWeitergeben)
@@ -740,14 +742,15 @@ func (a *App) apiNeu(r *http.Request) (interface{}, error) {
 // ---------- Import / Einlesen ----------
 
 type ImportErgebnis struct {
-	Datei     string `json:"datei"`
-	ID        string `json:"id,omitempty"`
-	Titel     string `json:"titel,omitempty"`
-	Geraete   int    `json:"geraete"`
-	Status    string `json:"status"` // neu | ersetzt | abgeglichen | vorhanden | fehler
-	Text      string `json:"text"`
-	Vorhanden string `json:"vorhanden,omitempty"`
-	Pfad      string `json:"pfad,omitempty"`
+	Datei     string          `json:"datei"`
+	ID        string          `json:"id,omitempty"`
+	Titel     string          `json:"titel,omitempty"`
+	Geraete   int             `json:"geraete"`
+	Status    string          `json:"status"` // neu | ersetzt | abgeglichen | vorhanden | fehler
+	Text      string          `json:"text"`
+	Vorhanden string          `json:"vorhanden,omitempty"`
+	Pfad      string          `json:"pfad,omitempty"`
+	Fremd     *FremdVorschlag `json:"fremd,omitempty"` // fremde Liste: Spalten muessen zugeordnet werden
 }
 
 func dateienLesen(r *http.Request) (map[string][]byte, []string, error) {
@@ -807,12 +810,12 @@ func (a *App) apiImportOrdner(r *http.Request) (interface{}, error) {
 				return []ImportErgebnis{}, nil
 			}
 		}
-		for _, muster := range []string{"*.xlsm", "*.xlsx"} {
+		for _, muster := range []string{"*.xlsm", "*.xlsx", "*.csv"} {
 			f, _ := filepath.Glob(filepath.Join(ordner, muster))
 			pfade = append(pfade, f...)
 		}
 		if len(pfade) == 0 {
-			return nil, errors.New("In diesem Ordner liegen keine Excel-Dateien (.xlsm/.xlsx): " + ordner)
+			return nil, errors.New("In diesem Ordner liegen keine Excel-Dateien (.xlsm/.xlsx/.csv): " + ordner)
 		}
 	}
 	dateien := map[string][]byte{}
@@ -840,10 +843,38 @@ func (a *App) importieren(dateien map[string][]byte, namen []string, quelle map[
 	out := []ImportErgebnis{}
 	for _, n := range namen {
 		e := ImportErgebnis{Datei: n, Pfad: quelle[n]}
-		m, err := MappeLesen(dateien[n])
+		var m *xMappe
+		var err error
+		istCSV := strings.EqualFold(filepath.Ext(n), ".csv")
+		if istCSV {
+			m, err = CSVLesen(dateien[n], n)
+		} else {
+			m, err = MappeLesen(dateien[n])
+			if err != nil && strings.EqualFold(filepath.Ext(n), ".xls") {
+				err = errors.New("Das alte Excel-Format .xls kann nicht gelesen werden. Bitte die Datei in Excel öffnen und als .xlsx speichern.")
+			}
+		}
 		var l *Liste
-		if err == nil {
+		if err == nil && !istCSV {
 			l, err = ListeAusMappe(m)
+		}
+		if m != nil && (istCSV || err != nil) {
+			// keine Geraeteliste im bekannten Aufbau: Spalten zuordnen lassen
+			if v := FremdAnalysieren(m, n); len(v.Blaetter) > 0 {
+				v.Token = NeueID()
+				v.VorlagenAnwenden(a.sp.Einst.FremdVorlagen)
+				if a.fremd == nil {
+					a.fremd = map[string]*xMappe{}
+				}
+				a.fremd[v.Token] = m
+				e.Status, e.Fremd, e.Titel = "fremd", v, v.Titel
+				e.Text = "Andere Liste – bitte Spalten zuordnen."
+				out = append(out, e)
+				continue
+			}
+			if err == nil {
+				err = errors.New("in der Datei wurde keine Tabelle mit Spaltenüberschriften gefunden")
+			}
 		}
 		if err != nil {
 			e.Status, e.Text = "fehler", err.Error()
@@ -1548,4 +1579,73 @@ func (a *App) apiAnmeldung(r *http.Request) (interface{}, error) {
 	an := anmeldungLesen()
 	return map[string]interface{}{"name": an.Name, "mail": an.Mail, "bestaetigt": an.Bestaetigt, "gesperrt": an.Gesperrt,
 		"codeAn": an.CodeAn, "noetig": AnmeldungNoetig()}, nil
+}
+
+// fremde Liste mit bestaetigter Spalten-Zuordnung uebernehmen
+func (a *App) apiFremdImport(r *http.Request) (interface{}, error) {
+	var in struct {
+		Vorschlag FremdVorschlag `json:"vorschlag"`
+		Ziel      string         `json:"ziel"` // vorhandene Liste zum Abgleichen (leer = neue Liste)
+	}
+	if err := lesen(r, &in); err != nil {
+		return nil, err
+	}
+	a.sp.mu.Lock()
+	defer a.sp.mu.Unlock()
+	m := a.fremd[in.Vorschlag.Token]
+	if m == nil {
+		return nil, errors.New("Die Datei ist nicht mehr geladen – bitte noch einmal importieren.")
+	}
+	hatSN := false
+	for _, b := range in.Vorschlag.Blaetter {
+		for _, s := range b.Spalten {
+			if b.Aktiv && s.Ziel == spSN {
+				hatSN = true
+			}
+		}
+	}
+	if !hatSN {
+		return nil, errors.New("Bitte die Spalte mit der Seriennummer zuordnen – daran werden die Geräte beim Abgleich erkannt.")
+	}
+	l, err := FremdUmwandeln(m, &in.Vorschlag)
+	if err != nil {
+		return nil, err
+	}
+	// Zuordnung fuer Listen gleichen Aufbaus merken
+	if a.sp.Einst.FremdVorlagen == nil {
+		a.sp.Einst.FremdVorlagen = map[string]map[string]string{}
+	}
+	for _, b := range in.Vorschlag.Blaetter {
+		zu := map[string]string{}
+		for _, s := range b.Spalten {
+			zu[normKopf(s.Name)] = s.Ziel
+		}
+		a.sp.Einst.FremdVorlagen[fremdSignatur(b)] = zu
+	}
+	_ = a.sp.EinstSpeichern()
+	e := ImportErgebnis{Datei: in.Vorschlag.Datei, Titel: l.Titel}
+	if in.Ziel != "" {
+		ziel := a.sp.Holen(in.Ziel)
+		if ziel == nil {
+			return nil, errors.New("Liste nicht gefunden")
+		}
+		a.sp.SicherungAnlegen(ziel, "vor dem Einlesen von "+in.Vorschlag.Datei)
+		erg := Abgleichen(ziel, l, "Datei: "+in.Vorschlag.Datei, &AbgleichOpt{RegisterAnlegen: true})
+		l = ziel
+		e.Status, e.Text = "abgeglichen", erg.Text()
+	} else {
+		for _, x := range a.sp.Alle() {
+			if strings.EqualFold(x.Titel, l.Titel) {
+				l.Titel += " (importiert)"
+				break
+			}
+		}
+		e.Status, e.Text = "neu", "Liste wurde übernommen."
+	}
+	if err := a.sp.Speichern(l); err != nil {
+		return nil, err
+	}
+	delete(a.fremd, in.Vorschlag.Token)
+	e.ID, e.Titel, e.Geraete = l.ID, l.Titel, anzahlGeraete(l)
+	return []ImportErgebnis{e}, nil
 }
