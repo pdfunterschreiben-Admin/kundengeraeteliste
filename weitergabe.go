@@ -29,8 +29,8 @@ type Angebot struct {
 func (a *App) Weitergeben(id, an, text string, merken bool) (string, error) {
 	adr := Adressen(an)
 	for _, x := range adr {
-		if !strings.Contains(x, "@") || strings.ContainsAny(x, " <>") {
-			return "", errors.New("Ungültige E-Mail-Adresse: " + x)
+		if err := adresseOK(x); err != nil {
+			return "", err
 		}
 	}
 	if len(adr) == 0 {

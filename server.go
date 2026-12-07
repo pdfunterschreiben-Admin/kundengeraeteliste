@@ -648,8 +648,8 @@ func (a *App) apiListenEinst(r *http.Request) (interface{}, error) {
 	if in.Empfaenger != nil {
 		adr := Adressen(*in.Empfaenger)
 		for _, x := range adr {
-			if !strings.Contains(x, "@") || strings.ContainsAny(x, " <>") {
-				return nil, errors.New("Das ist keine gültige E-Mail-Adresse: " + x)
+			if err := adresseOK(x); err != nil {
+				return nil, err
 			}
 		}
 		l.Empfaenger = strings.Join(adr, "; ")
@@ -1031,7 +1031,7 @@ func (a *App) apiEmpfangen(r *http.Request) (interface{}, error) {
 			return map[string]interface{}{"mails": n, "aenderungen": aend}, nil
 		}
 		txt := ""
-		if erg.Geraete > 0 || erg.Neu > 0 {
+		if erg.Geraete > 0 || erg.Neu > 0 || erg.Warnungen() != "" {
 			txt = erg.Text()
 		}
 		return map[string]interface{}{"mails": n, "text": txt, "ergebnis": erg}, nil
@@ -1041,7 +1041,7 @@ func (a *App) apiEmpfangen(r *http.Request) (interface{}, error) {
 		return map[string]interface{}{"mails": 0, "hinweis": err.Error()}, nil
 	}
 	txt := ""
-	if erg.Geraete > 0 || erg.Neu > 0 {
+	if erg.Geraete > 0 || erg.Neu > 0 || erg.Warnungen() != "" {
 		txt = erg.Text()
 	}
 	return map[string]interface{}{"mails": n, "text": txt, "ergebnis": erg}, nil

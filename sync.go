@@ -228,8 +228,8 @@ func (a *App) empfaengerFuer(id, an string) (string, error) {
 		liste = Adressen(gespeichert)
 	}
 	for _, x := range liste {
-		if !strings.Contains(x, "@") {
-			return "", errors.New("Ungültige E-Mail-Adresse: " + x)
+		if err := adresseOK(x); err != nil {
+			return "", err
 		}
 	}
 	if len(liste) == 0 {
@@ -328,4 +328,18 @@ func (a *App) senden(id, empf string) (string, error) {
 	}
 	a.sp.mu.Unlock()
 	return "Deine Liste wurde an " + empf + " gesendet.", nil
+}
+
+// adresseOK prueft eine E-Mail-Adresse; Umlaute sind in Firmenadressen nicht erlaubt (ä → ae).
+func adresseOK(x string) error {
+	if !strings.Contains(x, "@") || strings.ContainsAny(x, " <>") {
+		return errors.New("Das ist keine gültige E-Mail-Adresse: " + x)
+	}
+	for _, c := range x {
+		if c > 127 {
+			r := strings.NewReplacer("ä", "ae", "ö", "oe", "ü", "ue", "ß", "ss", "Ä", "Ae", "Ö", "Oe", "Ü", "Ue")
+			return errors.New("Die Adresse „" + x + "“ enthält einen Umlaut – E-Mail-Adressen schreiben Umlaute aus, vermutlich „" + r.Replace(x) + "“. Bitte korrigieren.")
+		}
+	}
+	return nil
 }

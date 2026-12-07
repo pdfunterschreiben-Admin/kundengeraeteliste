@@ -7,17 +7,38 @@ import (
 )
 
 type AbgleichErgebnis struct {
-	Geraete int `json:"geraete"` // aktualisierte Geraete
-	Felder  int `json:"felder"`
-	Neu     int `json:"neu"`
-	Tabellen int `json:"tabellen"`
+	Geraete  int      `json:"geraete"` // aktualisierte Geraete
+	Felder   int      `json:"felder"`
+	Neu      int      `json:"neu"`
+	Tabellen int      `json:"tabellen"`
+	OhneSN   int      `json:"ohneSN,omitempty"`   // Geraete des Kollegen ohne Seriennummer (koennen nicht abgeglichen werden)
+	Doppelt  int      `json:"doppelt,omitempty"`  // Geraete des Kollegen mit gleicher SN (+Typ) wie ein anderes seiner Geraete
+	Probleme []string `json:"probleme,omitempty"` // z. B. fehlende Spalte, Register ohne Gegenstueck
 }
 
 func (e AbgleichErgebnis) Text() string {
+	var t string
 	if e.Geraete == 0 && e.Neu == 0 {
-		return "Empfangene Liste geprüft: keine Unterschiede zu deiner Liste."
+		t = "Empfangene Liste geprüft: keine Unterschiede zu deiner Liste."
+	} else {
+		t = fmt.Sprintf("Empfangene Liste übernommen: %d Gerät(e) aktualisiert (%d Feld(er) geändert), %d neue(s) Gerät(e) hinzugefügt. Details im Sync-Protokoll.", e.Geraete, e.Felder, e.Neu)
 	}
-	return fmt.Sprintf("Empfangene Liste übernommen: %d Gerät(e) aktualisiert (%d Feld(er) geändert), %d neue(s) Gerät(e) hinzugefügt. Details im Sync-Protokoll.", e.Geraete, e.Felder, e.Neu)
+	return t + e.Warnungen()
+}
+
+// Warnungen erklaert, warum Geraete des Kollegen nicht uebernommen werden konnten
+func (e AbgleichErgebnis) Warnungen() string {
+	t := ""
+	if e.OhneSN > 0 {
+		t += fmt.Sprintf("\n\nAchtung: %d Gerät(e) beim Kollegen haben keine Seriennummer und können nicht übertragen werden – bitte dort die Seriennummer eintragen.", e.OhneSN)
+	}
+	if e.Doppelt > 0 {
+		t += fmt.Sprintf("\n\nAchtung: %d Gerät(e) beim Kollegen haben dieselbe Seriennummer und denselben Typ wie ein anderes seiner Geräte und wurden zusammengefasst – bitte dort die doppelten Einträge prüfen.", e.Doppelt)
+	}
+	for _, p := range e.Probleme {
+		t += "\n\nAchtung: " + p
+	}
+	return t
 }
 
 func (e *AbgleichErgebnis) Add(o AbgleichErgebnis) {
@@ -25,20 +46,23 @@ func (e *AbgleichErgebnis) Add(o AbgleichErgebnis) {
 	e.Felder += o.Felder
 	e.Neu += o.Neu
 	e.Tabellen += o.Tabellen
+	e.OhneSN += o.OhneSN
+	e.Doppelt += o.Doppelt
+	e.Probleme = append(e.Probleme, o.Probleme...)
 }
 
 // Eine einzelne Aenderung aus einer empfangenen Liste (fuer die Vorschau)
 type Aenderung struct {
-	ID       string `json:"id"`
-	Von      string `json:"von"`
-	Register string `json:"register,omitempty"`
-	Nummer   string `json:"nummer"`
-	Typ      string `json:"typ"`
-	SN       string `json:"sn"`
-	Spalte   string `json:"spalte"`
-	Alt      string `json:"alt"`
-	Neu      string `json:"neu"`
-	NeuesGeraet bool `json:"neuesGeraet,omitempty"`
+	ID          string `json:"id"`
+	Von         string `json:"von"`
+	Register    string `json:"register,omitempty"`
+	Nummer      string `json:"nummer"`
+	Typ         string `json:"typ"`
+	SN          string `json:"sn"`
+	Spalte      string `json:"spalte"`
+	Alt         string `json:"alt"`
+	Neu         string `json:"neu"`
+	NeuesGeraet bool   `json:"neuesGeraet,omitempty"`
 }
 
 // Optionen fuer Vorschau und Auswahl beim Abgleich
@@ -93,6 +117,17 @@ func Abgleichen(l *Liste, ein *Liste, herkunft string, opts ...*AbgleichOpt) Abg
 		}
 		ges.Add(tabelleAbgleichen(l, r, q, ein.Zeit, herkunft, opt))
 	}
+	for _, q := range ein.Register {
+		benutzt := false
+		for _, x := range paare {
+			if x == q {
+				benutzt = true
+			}
+		}
+		if !benutzt && anzahlZeilenMitSN(q) > 0 {
+			ges.Probleme = append(ges.Probleme, fmt.Sprintf("Das Register „%s“ des Kollegen (%d Geräte) gibt es in deiner Liste nicht – diese Geräte wurden nicht übernommen. Lege das Register mit gleichem Namen an und synchronisiere erneut.", q.Name, anzahlZeilenMitSN(q)))
+		}
+	}
 	return ges
 }
 
@@ -104,6 +139,7 @@ func tabelleAbgleichen(l *Liste, lo *Register, src *Register, zIn map[string]flo
 		ziel[j] = lo.Spalte(s)
 	}
 	if src.Spalte(spSN) < 0 || lo.Spalte(spSN) < 0 {
+		e.Probleme = append(e.Probleme, fmt.Sprintf("Im Register „%s“ fehlt die Spalte „Seriennummer“ (bei dir oder beim Kollegen) – dieses Register konnte nicht abgeglichen werden.", lo.Name))
 		return e
 	}
 	// doppelte Seriennummern (eigene oder empfangene Liste): dann zusaetzlich ueber den Typ erkennen
@@ -126,11 +162,19 @@ func tabelleAbgleichen(l *Liste, lo *Register, src *Register, zIn map[string]flo
 		return lo.Name + ": " + s
 	}
 	jetzt := time.Now().Format("02.01.2006 15:04")
+	gesehen := map[string]bool{}
 	for _, sz := range src.Zeilen {
 		key := src.GeraeteSchluessel(sz, doppelt)
 		if key == "|" {
+			if !zeileLeer(src, sz) {
+				e.OhneSN++
+			}
 			continue
 		}
+		if gesehen[key] {
+			e.Doppelt++
+		}
+		gesehen[key] = true
 		if z := idx[key]; z != nil {
 			geaendert := false
 			for j, k := range ziel {
@@ -225,4 +269,23 @@ func tabelleAbgleichen(l *Liste, lo *Register, src *Register, zIn map[string]flo
 		}
 	}
 	return e
+}
+
+func zeileLeer(r *Register, z *Zeile) bool {
+	for i, w := range z.Werte {
+		if i < len(r.Spalten) && !IstFormelSpalte(r.Spalten[i]) && strings.TrimSpace(w.Text()) != "" {
+			return false
+		}
+	}
+	return true
+}
+
+func anzahlZeilenMitSN(r *Register) int {
+	n := 0
+	for _, z := range r.Zeilen {
+		if !r.Wert(z, spSN).Leer() {
+			n++
+		}
+	}
+	return n
 }

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"strings"
 	"os"
 	"testing"
 	"time"
@@ -144,4 +145,22 @@ func TestReportAuswerten(t *testing.T) {
 	if c.SN != "10301" || c.Typ != "9FBE16T" { t.Errorf("%+v", c) }
 	d := ReportAuswerten("TruckReport_14215_9FBM35T.txt", nil)
 	if d.SN != "14215" || d.Typ != "9FBM35T" { t.Errorf("%+v", d) }
+}
+
+func TestAbgleichWarnungen(t *testing.T) {
+	ich := claas(t)
+	kol := claas(t)
+	r := kol.Register[0]
+	n := len(r.Spalten)
+	ohne := &Zeile{ID: "o", Werte: make([]Wert, n)}
+	ohne.Werte[r.Spalte("Typ")] = Wert{T: "s", V: "8FBE15T"}
+	r.Zeilen = append(r.Zeilen, ohne)
+	dop := &Zeile{ID: "d", Werte: append([]Wert{}, r.Zeilen[0].Werte...)}
+	r.Zeilen = append(r.Zeilen, dop)
+	x, _ := ListeAlsXlsx(kol, true)
+	m, _ := MappeLesen(x)
+	ein, _ := ListeAusMappe(m)
+	e := Abgleichen(ich, ein, "Kollege")
+	if e.OhneSN != 1 || e.Doppelt != 1 || !strings.Contains(e.Text(), "keine Seriennummer") { t.Errorf("%+v %s", e, e.Text()) }
+	if adresseOK("j.jäger@schlueter-gabelstapler.de") == nil || adresseOK("j.jaeger@schlueter-gabelstapler.de") != nil { t.Error("Umlaut") }
 }
