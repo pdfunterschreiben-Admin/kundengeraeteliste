@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -18,7 +19,7 @@ import (
 
 // Adresse des Servers fuer den Online-Abgleich (Google Apps Script, Projekt „Kundengeräteliste Server“).
 // Kann beim Bauen per -ldflags oder zum Testen ueber KGL_SERVER gesetzt werden.
-var OnlineURL = ""
+var OnlineURL = "https://script.google.com/macros/s/AKfycbyYaq9hHjZZevT-XsAlyV1HU6DAHnqThDho04-g2cifUGBxykjWyhQEOwJVcF14W1IS/exec"
 
 func onlineURL() string {
 	if u := os.Getenv("KGL_SERVER"); u != "" {
@@ -37,6 +38,20 @@ type OnlineListe struct {
 	Geaendert string   `json:"geaendert"`
 	Von       string   `json:"von"`
 	Geraete   int      `json:"geraete"`
+	// nur in Antworten des Servers (werden nicht gespeichert)
+	MeinSchluessel string   `json:"meinSchluessel,omitempty"`
+	Bedarf         []Bedarf `json:"bedarf,omitempty"`
+}
+
+// Bedarf: Mitglied, fuer das der Listen-Schluessel noch verpackt werden muss
+type Bedarf struct {
+	Mail string `json:"mail"`
+	Pub  string `json:"pub"`
+}
+
+func (o OnlineListe) ohneSchluessel() *OnlineListe {
+	o.MeinSchluessel, o.Bedarf = "", nil
+	return &o
 }
 
 type OnlineNutzer struct {
@@ -101,6 +116,9 @@ func onlineAnfrage(aktion string, daten map[string]any) (*onlineAntwort, error) 
 		daten = map[string]any{}
 	}
 	daten["aktion"], daten["id"], daten["email"], daten["version_programm"] = aktion, n.ID, n.Mail, Version
+	if p := eigenerPub(); p != "" {
+		daten["pub"] = p
+	}
 	b, _ := json.Marshal(daten)
 	var resp *http.Response
 	for versuch := 0; versuch < 3; versuch++ {
@@ -149,6 +167,42 @@ func onlineDaten(l *Liste) ([]byte, string) {
 	h := sha256.Sum256(b)
 	return b, hex.EncodeToString(h[:8])
 }
+
+// listenKey: Schluessel der Liste – lokal gespeichert oder aus dem verpackten Schluessel vom Server
+func listenKey(l *Liste, meinSchluessel string) []byte {
+	if l.OnlineKey != "" {
+		if k, err := base64.StdEncoding.DecodeString(l.OnlineKey); err == nil && len(k) == 32 {
+			return k
+		}
+	}
+	if meinSchluessel != "" {
+		if k, err := auspacken(meinSchluessel); err == nil && len(k) == 32 {
+			l.OnlineKey = base64.StdEncoding.EncodeToString(k)
+			return k
+		}
+	}
+	return nil
+}
+
+// schluesselVerteilen: Listen-Schluessel fuer Mitglieder verpacken, die ihn noch nicht haben
+func schluesselVerteilen(lid string, key []byte, bedarf []Bedarf) error {
+	if len(bedarf) == 0 || key == nil {
+		return nil
+	}
+	sk := map[string]any{}
+	for _, b := range bedarf {
+		if w, err := verpacken(key, b.Pub); err == nil {
+			sk[b.Mail] = map[string]string{"pub": b.Pub, "k": w}
+		}
+	}
+	if len(sk) == 0 {
+		return nil
+	}
+	_, err := onlineAnfrage("schluessel", map[string]any{"lid": lid, "schluessel": sk})
+	return err
+}
+
+var errKeinSchluessel = errors.New("Der Schlüssel für diese Liste fehlt noch. Er kommt automatisch, sobald ein Kollege mit Zugriff die Kundengeräteliste geöffnet hat.")
 
 var onlineSperren sync.Map
 
@@ -205,17 +259,35 @@ func (a *App) onlineAbgleich(id string, ges *AbgleichErgebnis) error {
 		}
 		_, vorher := onlineDaten(l)
 		eigeneAenderungen := vorher != l.OnlineHash || h.Fehlt
+		var key []byte
 		if h.Fehlt {
 			l.OnlineVersion = 0
+			if key = listenKey(l, ""); key == nil {
+				key = neuerListenKey()
+				l.OnlineKey = base64.StdEncoding.EncodeToString(key)
+			}
 		} else {
-			info := h.OnlineListe
-			l.OnlineInfo = &info
+			l.OnlineInfo = h.OnlineListe.ohneSchluessel()
+			if key = listenKey(l, h.MeinSchluessel); key == nil {
+				_ = a.sp.Speichern(l)
+				a.sp.mu.Unlock()
+				return errKeinSchluessel
+			}
 		}
+		bedarf := h.Bedarf
 		if !h.Fehlt && !h.Unveraendert && h.Daten != "" {
+			klar, err := entschluesseln(key, h.Daten)
+			if err != nil {
+				a.sp.mu.Unlock()
+				return err
+			}
 			var srv Liste
-			if err := json.Unmarshal([]byte(h.Daten), &srv); err != nil {
+			if err := json.Unmarshal(klar, &srv); err != nil {
 				a.sp.mu.Unlock()
 				return errors.New("Liste auf dem Server ist beschädigt")
+			}
+			if t, err := entschluesseln(key, srv.Titel); err == nil {
+				srv.Titel = string(t)
 			}
 			_, srvHash := onlineDaten(&srv)
 			if len(l.Register) == 0 {
@@ -239,13 +311,27 @@ func (a *App) onlineAbgleich(id string, ges *AbgleichErgebnis) error {
 			l.OnlineHash = nachher
 			_ = a.sp.Speichern(l)
 			a.sp.mu.Unlock()
-			return nil
+			return schluesselVerteilen(lid, key, bedarf)
 		}
 		basis, titel, geraete := l.OnlineVersion, l.Titel, anzahlGeraete(l)
 		_ = a.sp.Speichern(l)
 		a.sp.mu.Unlock()
 
-		s, err := onlineAnfrage("speichern", map[string]any{"lid": lid, "basis": basis, "titel": titel, "geraete": geraete, "daten": string(daten)})
+		// Inhalt und Titel verschluesselt hochladen (der Titel steckt im Inhalt nochmals verschluesselt)
+		var inhalt onlineInhalt
+		_ = json.Unmarshal(daten, &inhalt)
+		inhalt.Titel = verschluesseln(key, []byte(titel))
+		klar, _ := json.Marshal(inhalt)
+		anfrage := map[string]any{"lid": lid, "basis": basis, "titel": verschluesseln(key, []byte(titel)), "geraete": geraete,
+			"daten": verschluesseln(key, klar)}
+		if h.Fehlt {
+			if n, err := onlineAnmeldung(); err == nil {
+				if w, err := verpacken(key, eigenerPub()); err == nil {
+					anfrage["schluessel"] = map[string]any{n.Mail: map[string]string{"pub": eigenerPub(), "k": w}}
+				}
+			}
+		}
+		s, err := onlineAnfrage("speichern", anfrage)
 		if err != nil {
 			return err
 		}
@@ -262,7 +348,7 @@ func (a *App) onlineAbgleich(id string, ges *AbgleichErgebnis) error {
 			_ = a.sp.Speichern(l)
 		}
 		a.sp.mu.Unlock()
-		return nil
+		return schluesselVerteilen(lid, key, bedarf)
 	}
 	return errors.New("Die Liste wird gerade von mehreren Kollegen gleichzeitig geändert – bitte gleich noch einmal versuchen.")
 }
@@ -294,13 +380,19 @@ func (a *App) OnlineFreigeben(id string, mails []string) (*OnlineListe, error) {
 	if err != nil {
 		return nil, err
 	}
+	var key []byte
 	a.sp.mu.Lock()
 	if l := a.sp.Holen(id); l != nil && r.Liste != nil {
-		l.OnlineInfo = r.Liste
+		key = listenKey(l, "")
+		l.OnlineInfo = r.Liste.ohneSchluessel()
 		_ = a.sp.Speichern(l)
 	}
 	a.sp.mu.Unlock()
-	return r.Liste, nil
+	if r.Liste != nil {
+		_ = schluesselVerteilen(lid, key, r.Liste.Bedarf)
+		return r.Liste.ohneSchluessel(), nil
+	}
+	return nil, nil
 }
 
 // OnlineBeenden: Liste nicht mehr online abgleichen. Besitzer nimmt sie vom Server, Mitglieder verlassen sie.
@@ -341,6 +433,19 @@ func (a *App) OnlineNeue() ([]string, error) {
 				lok = x
 			}
 		}
+		// Titel entschluesseln (ohne Schluessel: spaeter noch einmal versuchen)
+		tmp := &Liste{}
+		if lok != nil {
+			tmp.OnlineKey = lok.OnlineKey
+		}
+		key := listenKey(tmp, ol.MeinSchluessel)
+		if key == nil {
+			a.sp.mu.Unlock()
+			continue
+		}
+		if t, err := entschluesseln(key, ol.Titel); err == nil {
+			ol.Titel = string(t)
+		}
 		if lok == nil {
 			for _, x := range a.sp.Alle() {
 				if !x.Online && strings.EqualFold(strings.TrimSpace(x.Titel), strings.TrimSpace(ol.Titel)) {
@@ -357,8 +462,8 @@ func (a *App) OnlineNeue() ([]string, error) {
 			lok = &Liste{ID: NeueID(), Titel: ol.Titel, ListenID: ol.LID, Zeit: map[string]float64{}, Quelle: "online von " + ol.Von}
 		}
 		war := lok.Online
-		info := ol
-		lok.Online, lok.OnlineInfo = true, &info
+		lok.Online, lok.OnlineInfo = true, ol.ohneSchluessel()
+		lok.OnlineKey = base64.StdEncoding.EncodeToString(key)
 		_ = a.sp.Speichern(lok)
 		id := lok.ID
 		a.sp.mu.Unlock()
@@ -385,6 +490,7 @@ func (a *App) OnlineHintergrund() {
 	if _, err := onlineAnmeldung(); err != nil {
 		return
 	}
+	_, _ = onlineAnfrage("hallo", nil) // oeffentlichen Schluessel dieses Rechners melden
 	letzteSuche := time.Time{}
 	letzterAbgleich := map[string]time.Time{}
 	t := time.NewTicker(15 * time.Second)

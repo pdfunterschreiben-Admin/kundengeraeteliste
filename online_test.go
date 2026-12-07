@@ -14,6 +14,8 @@ type testServer struct {
 	mu     sync.Mutex
 	listen map[string]*OnlineListe
 	daten  map[string]string
+	pubs   map[string]string
+	sk     map[string]map[string][2]string // lid -> mail -> {pub, k}
 }
 
 func (ts *testServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -36,13 +38,45 @@ func (ts *testServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		return false
 	}
+	if p, _ := d["pub"].(string); p != "" {
+		ts.pubs[mail] = p
+	}
 	e := ts.listen[lid]
+	mit := func(e *OnlineListe) map[string]any {
+		o := map[string]any{"lid": e.LID, "titel": e.Titel, "besitzer": e.Besitzer, "freigaben": e.Freigaben, "version": e.Version, "von": e.Von}
+		if k, ok := ts.sk[e.LID][mail]; ok && k[0] == ts.pubs[mail] {
+			o["meinSchluessel"] = k[1]
+		}
+		var bed []map[string]string
+		for _, m := range append([]string{e.Besitzer}, e.Freigaben...) {
+			if p := ts.pubs[m]; p != "" {
+				if k, ok := ts.sk[e.LID][m]; !ok || k[0] != p {
+					bed = append(bed, map[string]string{"mail": m, "pub": p})
+				}
+			}
+		}
+		o["bedarf"] = bed
+		return o
+	}
+	nimmSK := func(lid string) {
+		x, _ := d["schluessel"].(map[string]any)
+		if ts.sk[lid] == nil {
+			ts.sk[lid] = map[string][2]string{}
+		}
+		for m, v := range x {
+			vv := v.(map[string]any)
+			ts.sk[lid][m] = [2]string{vv["pub"].(string), vv["k"].(string)}
+		}
+	}
 	switch d["aktion"] {
+	case "schluessel":
+		nimmSK(lid)
+		aus(map[string]any{"ok": true})
 	case "listen":
-		var l []OnlineListe
+		var l []map[string]any
 		for _, x := range ts.listen {
 			if darf(x) {
-				l = append(l, *x)
+				l = append(l, mit(x))
 			}
 		}
 		aus(map[string]any{"ok": true, "listen": l})
@@ -55,7 +89,8 @@ func (ts *testServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			aus(map[string]any{"ok": false, "keinZugriff": true, "error": "kein Zugriff"})
 			return
 		}
-		o := map[string]any{"ok": true, "lid": e.LID, "titel": e.Titel, "besitzer": e.Besitzer, "freigaben": e.Freigaben, "version": e.Version, "von": e.Von}
+		o := mit(e)
+		o["ok"] = true
 		if num("version") == e.Version {
 			o["unveraendert"] = true
 		} else {
@@ -66,6 +101,7 @@ func (ts *testServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if e == nil {
 			ts.listen[lid] = &OnlineListe{LID: lid, Titel: d["titel"].(string), Besitzer: mail, Version: 1, Von: mail}
 			ts.daten[lid] = d["daten"].(string)
+			nimmSK(lid)
 			aus(map[string]any{"ok": true, "version": 1})
 			return
 		}
@@ -85,19 +121,26 @@ func (ts *testServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		for _, m := range d["mails"].([]any) {
 			e.Freigaben = append(e.Freigaben, m.(string))
 		}
-		aus(map[string]any{"ok": true, "liste": e})
+		aus(map[string]any{"ok": true, "liste": mit(e)})
 	default:
 		aus(map[string]any{"ok": false, "error": "?"})
 	}
 }
 
 func TestOnlineAbgleich(t *testing.T) {
-	ts := &testServer{listen: map[string]*OnlineListe{}, daten: map[string]string{}}
+	ts := &testServer{listen: map[string]*OnlineListe{}, daten: map[string]string{}, pubs: map[string]string{}, sk: map[string]map[string][2]string{}}
+	schl := t.TempDir()
 	srv := httptest.NewServer(ts)
 	defer srv.Close()
 	t.Setenv("KGL_SERVER", srv.URL)
 
-	als := func(mail string) { t.Setenv("KGL_ANMELDUNG", "id-"+mail+"|"+mail+"|"+mail) }
+	als := func(mail string) {
+		t.Setenv("KGL_ANMELDUNG", "id-"+mail+"|"+mail+"|"+mail)
+		t.Setenv("KGL_SCHLUESSEL", schl+"/"+mail+".json")
+		paarMu.Lock()
+		paar = nil
+		paarMu.Unlock()
+	}
 
 	// Benjamin: Claas-Liste online stellen und Johannes freigeben
 	ichSp, _ := SpeicherOeffnen(t.TempDir())
@@ -113,6 +156,11 @@ func TestOnlineAbgleich(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	for lid, d := range ts.daten {
+		if !strings.HasPrefix(d, "v1:") || strings.Contains(d, "10846") || strings.Contains(ts.listen[lid].Titel, "Claas") {
+			t.Fatalf("Daten auf dem Server nicht verschlüsselt")
+		}
+	}
 	// Johannes hat schon eine eigene Claas-Liste (aus Excel) mit 2 Geraeten mehr – wird verbunden
 	jSp, _ := SpeicherOeffnen(t.TempDir())
 	jo := NeueApp(jSp)
@@ -129,6 +177,14 @@ func TestOnlineAbgleich(t *testing.T) {
 	jSp.mu.Lock()
 	jSp.Speichern(jl)
 	jSp.mu.Unlock()
+	als("j.jaeger@schlueter-gabelstapler.de")
+	if m, _ := jo.OnlineNeue(); len(m) != 0 { // noch kein Schluessel: erst melden
+		t.Fatalf("ohne Schlüssel schon verbunden: %v", m)
+	}
+	als("b.stockey@schlueter-gabelstapler.de")
+	if _, err := ich.OnlineAbgleich("c1"); err != nil { // verteilt den Schluessel an Johannes
+		t.Fatal(err)
+	}
 	als("j.jaeger@schlueter-gabelstapler.de")
 	m, err := jo.OnlineNeue()
 	if err != nil || len(m) != 1 {
@@ -230,6 +286,10 @@ func TestOnlineAbgleich(t *testing.T) {
 	ich.OnlineFreigeben("c1", []string{"k.neu@schlueter-gabelstapler.de"})
 	kSp, _ := SpeicherOeffnen(t.TempDir())
 	k := NeueApp(kSp)
+	als("k.neu@schlueter-gabelstapler.de")
+	k.OnlineNeue()
+	als("j.jaeger@schlueter-gabelstapler.de") // ein Mitglied (nicht der Besitzer) verteilt den Schluessel
+	jo.OnlineAbgleich("j1")
 	als("k.neu@schlueter-gabelstapler.de")
 	if m, err := k.OnlineNeue(); err != nil || len(m) != 1 || len(kSp.Alle()) != 1 {
 		t.Fatalf("%v %v", err, m)

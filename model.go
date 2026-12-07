@@ -95,6 +95,7 @@ type Liste struct {
 	OnlineStand   string             `json:"onlineStand,omitempty"`   // Zeitpunkt des letzten erfolgreichen Abgleichs
 	OnlineFehler  string             `json:"onlineFehler,omitempty"`
 	OnlineInfo    *OnlineListe       `json:"onlineInfo,omitempty"`    // Besitzer und Freigaben laut Server
+	OnlineKey     string             `json:"onlineKey,omitempty"`     // Listen-Schluessel (base64) fuer die Verschluesselung auf dem Server
 }
 
 // GeraetGeloescht merkt sich das Loeschen eines Geraets, damit es beim Online-Abgleich nicht zurueckkommt.
