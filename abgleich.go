@@ -11,6 +11,7 @@ type AbgleichErgebnis struct {
 	Felder   int      `json:"felder"`
 	Neu      int      `json:"neu"`
 	Tabellen int      `json:"tabellen"`
+	Geloescht int     `json:"geloescht,omitempty"` // beim Kollegen geloeschte Geraete, hier entfernt
 	OhneSN   int      `json:"ohneSN,omitempty"`   // Geraete des Kollegen ohne Seriennummer (koennen nicht abgeglichen werden)
 	Doppelt  int      `json:"doppelt,omitempty"`  // Geraete des Kollegen mit gleicher SN (+Typ) wie ein anderes seiner Geraete
 	Probleme []string `json:"probleme,omitempty"` // z. B. fehlende Spalte, Register ohne Gegenstueck
@@ -47,6 +48,7 @@ func (e *AbgleichErgebnis) Add(o AbgleichErgebnis) {
 	e.Neu += o.Neu
 	e.Tabellen += o.Tabellen
 	e.OhneSN += o.OhneSN
+	e.Geloescht += o.Geloescht
 	e.Doppelt += o.Doppelt
 	e.Probleme = append(e.Probleme, o.Probleme...)
 }
@@ -70,6 +72,8 @@ type AbgleichOpt struct {
 	Praefix   string          // macht die IDs je empfangener Liste eindeutig
 	Abgelehnt map[string]bool // diese Aenderungen nicht uebernehmen
 	Liste     []Aenderung     // Ausgabe: alle Aenderungen, die uebernommen wuerden
+	// RegisterAnlegen: Register des Kollegen, die es hier nicht gibt, werden angelegt (Online-Abgleich)
+	RegisterAnlegen bool
 }
 
 func (o *AbgleichOpt) id(tabelle, key, spalte string) string {
@@ -107,6 +111,29 @@ func Abgleichen(l *Liste, ein *Liste, herkunft string, opts ...*AbgleichOpt) Abg
 			}
 		}
 	}
+	if opt != nil && opt.RegisterAnlegen {
+		for _, q := range ein.Register {
+			da := false
+			for _, x := range paare {
+				if x == q {
+					da = true
+				}
+			}
+			if !da {
+				for _, r := range l.Register {
+					if paare[r] == nil && strings.EqualFold(r.Name, q.Name) {
+						paare[r], da = q, true
+						break
+					}
+				}
+			}
+			if !da {
+				nr := &Register{Name: q.Name, Tabelle: q.Tabelle, Spalten: append([]string{}, q.Spalten...), Notiz: q.Notiz}
+				l.Register = append(l.Register, nr)
+				paare[nr] = q
+			}
+		}
+	}
 	if len(paare) == 0 && len(l.Register) > 0 && len(ein.Register) > 0 {
 		paare[l.Register[0]] = ein.Register[0]
 	}
@@ -115,7 +142,18 @@ func Abgleichen(l *Liste, ein *Liste, herkunft string, opts ...*AbgleichOpt) Abg
 		if q == nil {
 			continue
 		}
-		ges.Add(tabelleAbgleichen(l, r, q, ein.Zeit, herkunft, opt))
+		ges.Add(tabelleAbgleichen(l, r, q, ein, herkunft, opt))
+	}
+	// Loeschmarken weitergeben (fuer Dritte)
+	if len(ein.Geloescht) > 0 {
+		if l.Geloescht == nil {
+			l.Geloescht = map[string]float64{}
+		}
+		for k, t := range ein.Geloescht {
+			if t > l.Geloescht[k] {
+				l.Geloescht[k] = t
+			}
+		}
 	}
 	for _, q := range ein.Register {
 		benutzt := false
@@ -131,7 +169,8 @@ func Abgleichen(l *Liste, ein *Liste, herkunft string, opts ...*AbgleichOpt) Abg
 	return ges
 }
 
-func tabelleAbgleichen(l *Liste, lo *Register, src *Register, zIn map[string]float64, herkunft string, opt *AbgleichOpt) AbgleichErgebnis {
+func tabelleAbgleichen(l *Liste, lo *Register, src *Register, ein *Liste, herkunft string, opt *AbgleichOpt) AbgleichErgebnis {
+	zIn := ein.Zeit
 	var e AbgleichErgebnis
 	e.Tabellen = 1
 	ziel := make([]int, len(src.Spalten))
@@ -162,6 +201,54 @@ func tabelleAbgleichen(l *Liste, lo *Register, src *Register, zIn map[string]flo
 		return lo.Name + ": " + s
 	}
 	jetzt := time.Now().Format("02.01.2006 15:04")
+	// juengste Feldzeit je Geraet (lokal und beim Kollegen)
+	maxZeit := func(zm map[string]float64) map[string]float64 {
+		m := map[string]float64{}
+		for k, t := range zm {
+			if !strings.HasPrefix(k, pf) {
+				continue
+			}
+			i := strings.LastIndex(k, "|")
+			if i <= len(pf) {
+				continue
+			}
+			b := k[len(pf):i]
+			if t > m[b] {
+				m[b] = t
+			}
+		}
+		return m
+	}
+	lokMax, einMax := maxZeit(l.Zeit), maxZeit(zIn)
+	// beim Kollegen geloeschte Geraete hier entfernen, wenn hier seitdem nichts daran geaendert wurde
+	for gk, gt := range ein.Geloescht {
+		if !strings.HasPrefix(gk, pf) || (pf == "" && strings.Contains(gk, ":")) {
+			continue
+		}
+		key := gk[len(pf):]
+		z := idx[key]
+		if z == nil || gt <= lokMax[key] {
+			continue
+		}
+		if opt != nil {
+			id := opt.id(lo.Tabelle, key, "-")
+			if opt.Abgelehnt[id] {
+				continue
+			}
+			opt.Liste = append(opt.Liste, Aenderung{ID: id, Von: herkunft, Register: lo.Name, Nummer: lo.Wert(z, spNummer).Text(),
+				Typ: lo.Wert(z, "Typ").Text(), SN: lo.Wert(z, spSN).Text(), Spalte: "(Gerät gelöscht)"})
+		}
+		for i, x := range lo.Zeilen {
+			if x == z {
+				lo.Zeilen = append(lo.Zeilen[:i], lo.Zeilen[i+1:]...)
+				break
+			}
+		}
+		delete(idx, key)
+		l.Protokoll = append(l.Protokoll, ProtokollEintrag{Zeit: jetzt, Von: herkunft, Nummer: lo.Wert(z, spNummer).Text(),
+			SN: lo.Wert(z, spSN).Text(), Typ: lo.Wert(z, "Typ").Text(), Spalte: spText("(Gerät gelöscht)")})
+		e.Geloescht++
+	}
 	gesehen := map[string]bool{}
 	for _, sz := range src.Zeilen {
 		key := src.GeraeteSchluessel(sz, doppelt)
@@ -231,6 +318,9 @@ func tabelleAbgleichen(l *Liste, lo *Register, src *Register, zIn map[string]flo
 				e.Geraete++
 			}
 		} else {
+			if gt, ok := l.Geloescht[pf+key]; ok && gt >= einMax[key] {
+				continue // hier geloescht, beim Kollegen seitdem nicht geaendert
+			}
 			var nid string
 			if opt != nil {
 				nid = opt.id(lo.Tabelle, key, "*")

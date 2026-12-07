@@ -80,6 +80,7 @@ func main() {
 	} else {
 		fmt.Println(url)
 	}
+	go app.OnlineHintergrund()
 	app.Ueberwachen(fensterZu)
 }
 
@@ -134,13 +135,16 @@ func (a *App) Beenden(neustart bool) {
 		var offen []string
 		if a.sp.Einst.AutoSyncAn() {
 			for _, l := range a.sp.Alle() {
-				if l.SyncOffen && strings.Contains(l.Empfaenger, "@") {
+				if l.SyncOffen && strings.Contains(l.Empfaenger, "@") && !l.Online {
 					offen = append(offen, l.ID)
 				}
 			}
 		}
 		a.sp.mu.Unlock()
 		var fehlerText []string
+		for _, f := range a.OnlineAlleAbgleichen() {
+			fehlerText = append(fehlerText, "Online-Abgleich: "+f)
+		}
 		for _, id := range offen {
 			var txt string
 			var err error

@@ -183,7 +183,7 @@ function seitenleiste() {
   } else {
     el.innerHTML = liste.map((l) => `
       <button class="liste-eintrag ${Z.ansicht === "liste" && Z.liste && Z.liste.id === l.id ? "aktiv" : ""}" data-id="${l.id}">
-        <div class="t"><span>${esc(l.titel.replace(/^Geräteliste\s+/i, ""))}</span>${l.syncOffen && l.empfaenger ? '<span class="punkt" title="Änderungen noch nicht an den Kollegen gesendet"></span>' : ""}
+        <div class="t"><span>${esc(l.titel.replace(/^Geräteliste\s+/i, ""))}</span>${l.online ? `<span class="wolke${l.onlineFehler ? " fehler" : ""}" title="${l.onlineFehler ? "Online-Abgleich: " + esc(l.onlineFehler) : "Online abgeglichen"}"><svg viewBox="0 0 24 24"><path d="M19 18H7a5 5 0 0 1-.6-10A6 6 0 0 1 18 9.1 4.5 4.5 0 0 1 19 18Z"/></svg></span>` : l.syncOffen && l.empfaenger ? '<span class="punkt" title="Änderungen noch nicht an den Kollegen gesendet"></span>' : ""}
           <span class="marken">${l.ueberfaellig ? `<span class="zahl rot" title="UVV überfällig">${l.ueberfaellig}</span>` : ""}${l.faellig ? `<span class="zahl orange" title="UVV in 30 Tagen fällig">${l.faellig}</span>` : ""}</span></div>
         <div class="u"><span>${l.geraete} Geräte</span>${l.register.length > 1 ? `<span>${l.register.length} Standorte</span>` : ""}</div>
       </button>`).join("") || `<div class="leer-hinweis">Kein Kunde gefunden.</div>`;
@@ -207,7 +207,7 @@ async function listeOeffnen(id, reg = 0, markieren = null) {
     Z.markieren = markieren;
     zeichnen();
     seitenleiste();
-    if (neu) automatischEmpfangen(id);
+    if (neu) { if (Z.liste.online) onlineJetzt(id, true); else automatischEmpfangen(id); }
   } catch (e) { fehlerToast(e); }
 }
 
@@ -268,6 +268,10 @@ async function uebersichtZeichnen(h) {
     $("#l-import").onclick = importWahl;
     $("#l-neu").onclick = neueListe;
     updateBandVerbinden(h);
+  api("/api/online", { aktion: "status" }).then((st) => {
+    Z.online = st; const el = $("#e-online"); if (!el) return;
+    el.innerHTML = !st.eingerichtet ? "In dieser Version noch nicht eingerichtet." : st.fehler ? esc(st.fehler) : `Angemeldet über die Service-Mappe als <b>${esc(st.name || st.mail)}</b> (${esc(st.mail)}). Listen gibst du über „Mehr → Online freigeben“ frei; freigegebene Listen gleichen sich automatisch ab.`;
+  }).catch(() => {});
     return;
   }
   h.innerHTML = updateBand() + `<div class="kopf"><div class="kopf-zeile"><div><h1>Fällige UVV</h1>
@@ -299,14 +303,26 @@ async function uebersichtZeichnen(h) {
 }
 
 // ----- Liste -----
+function kurzName(m) {
+  const t = String(m || "").split("@")[0].split(".");
+  return t.length > 1 ? t.map((x) => x.charAt(0).toUpperCase() + x.slice(1)).join(" ") : m;
+}
+
 function statusZeile() {
   const el = $("#statuszeile");
   if (!el || !Z.liste) return;
   const l = Z.liste, i = Z.info;
   const teile = [`<span>${i.geraete} Geräte</span>`];
-  if (l.empfaenger) teile.push(`<span>Abgleich mit ${esc(l.empfaenger)}</span>`);
-  else teile.push(`<span>Kein Abgleich eingerichtet</span>`);
-  if (l.syncOffen && l.empfaenger) teile.push(`<span class="offen">Änderungen noch nicht gesendet</span>`);
+  if (i.online) {
+    const oi = i.onlineInfo, mit = oi ? [oi.besitzer, ...(oi.freigaben || [])].filter((m) => m !== (Z.online && Z.online.mail)) : [];
+    teile.push(`<span class="online-marke" title="Wird automatisch über den Server abgeglichen">Online${mit.length ? " mit " + esc(mit.map(kurzName).join(", ")) : ""}</span>`);
+    if (i.onlineFehler) teile.push(`<span class="offen" title="${esc(i.onlineFehler)}">Online-Abgleich: ${esc(i.onlineFehler.length > 60 ? i.onlineFehler.slice(0, 60) + " …" : i.onlineFehler)}</span>`);
+    else if (i.onlineStand) teile.push(`<span>abgeglichen ${new Date(i.onlineStand).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" })}</span>`);
+  } else {
+    if (l.empfaenger) teile.push(`<span>Abgleich mit ${esc(l.empfaenger)}</span>`);
+    else teile.push(`<span>Kein Abgleich eingerichtet</span>`);
+    if (l.syncOffen && l.empfaenger) teile.push(`<span class="offen">Änderungen noch nicht gesendet</span>`);
+  }
   if (Z.empfangen) teile.push(`<span class="status-punkt"><span class="dreh"></span>Suche neue Daten vom Kollegen …</span>`);
   el.innerHTML = teile.join("");
 }
@@ -755,7 +771,9 @@ function mehrMenue(anker) {
   const l = Z.liste;
   menue(anker, [
     { text: "Listen-Einstellungen (Titel, Abgleich) …", tun: listenEinstellungen },
-    { text: "An Kollegen weitergeben …", tun: listeWeitergeben },
+    { text: l.online ? "Online-Freigaben …" : "Online freigeben (Abgleich ohne Outlook) …", tun: onlineFreigeben },
+    ...(l.online ? [{ text: "Online-Abgleich beenden …", tun: onlineBeenden }] : []),
+    { text: "Per E-Mail weitergeben …", tun: listeWeitergeben },
     { text: "Datei einlesen (empfangene Liste) …", tun: () => $("#datei-einlesen").click() },
     "-",
     { text: "Als Excel-Datei speichern", tun: () => { location.href = `/api/export?id=${encodeURIComponent(l.id)}&token=${TOKEN}`; toast("Die Excel-Datei wird in „Downloads“ gespeichert."); } },
@@ -878,8 +896,63 @@ async function aenderungenUebernehmen(l, aend) {
   return j.text;
 }
 
+async function onlineJetzt(id, still, btn) {
+  if (btn) knopfLaedt(btn, true, "Gleiche ab …");
+  try {
+    const j = await api("/api/online", { aktion: "abgleich", id });
+    if (Z.liste && Z.liste.id === id) {
+      Z.info = j.info;
+      if (!still || !/aktuellen Stand/.test(j.text)) { if (!document.querySelector(".edit, .schleier")) await listeOeffnen(id, Z.reg); }
+      else statusZeile();
+    }
+    if (!still) await hinweis("Online-Abgleich", j.text);
+    else if (!/aktuellen Stand/.test(j.text)) toast(j.text.split("\n")[0], "gut");
+  } catch (e) {
+    if (!still) await hinweis("Online-Abgleich", e.message);
+    else { try { const x = await api("/api/liste?id=" + encodeURIComponent(id)); if (Z.liste && Z.liste.id === id) { Z.info = x.info; statusZeile(); } } catch {} }
+  }
+  if (btn) knopfLaedt(btn, false);
+  listenLaden().then(() => seitenleiste()).catch(() => {});
+}
+
+async function onlineFreigeben() {
+  const l = Z.liste;
+  let st = Z.online;
+  try { st = Z.online = await api("/api/online", { aktion: "status" }); } catch (e) { return fehlerToast(e); }
+  if (!st.eingerichtet) return hinweis("Online freigeben", "Der Online-Abgleich ist in dieser Version noch nicht eingerichtet.");
+  if (st.fehler) return hinweis("Online freigeben", st.fehler + "\n\nMelde dich in der Service-Mappe an (gleiche E-Mail-Adresse), dann klappt es hier ohne weitere Anmeldung.");
+  let nutzer = [];
+  try { nutzer = await api("/api/online", { aktion: "nutzer" }); } catch (e) { return hinweis("Online freigeben", e.message); }
+  const info = (Z.listen.find((x) => x.id === l.id) || {}).onlineInfo;
+  const schon = new Set(info ? [info.besitzer, ...(info.freigaben || [])] : []);
+  const andere = nutzer.filter((n) => n.mail !== st.mail);
+  const w = await dialog({ titel: `„${l.titel}“ online freigeben`, breit: true, html: `
+    <p>Freigegebene Kollegen sehen die Liste in ihrer Kundengeräteliste. Jede Änderung wird automatisch über den Server abgeglichen – ohne Outlook und ohne „Synchronisieren“. Gelöschte Geräte werden auch bei den anderen gelöscht.</p>
+    <p style="font-size:12.5px;color:var(--leise)">Angemeldet über die Service-Mappe als ${esc(st.name || st.mail)} (${esc(st.mail)}).${info && info.besitzer !== st.mail ? ` Online gestellt von ${esc(info.besitzer)}.` : ""}</p>
+    <input class="feld" id="o-suche" placeholder="Kollegen suchen …" style="margin-bottom:8px">
+    <div class="auswahl" id="o-liste" style="max-height:300px;overflow:auto">${andere.map((n) => `<label class="schalter" data-t="${esc((n.name + " " + n.mail).toLowerCase())}"><input type="checkbox" data-m="${esc(n.mail)}" ${schon.has(n.mail) ? "checked" : ""} ${info && info.besitzer === n.mail ? "disabled" : ""}><span>${esc(n.name)} <small style="color:var(--leise)">${esc(n.mail)}${info && info.besitzer === n.mail ? " · Besitzer" : ""}</small></span></label>`).join("") || "<p>Noch keine weiteren Kollegen in der Service-Mappe angemeldet.</p>"}</div>`,
+    beimOeffnen: (s) => { $("#o-suche", s).oninput = (e) => { const q = e.target.value.toLowerCase(); $$("#o-liste [data-t]", s).forEach((x) => (x.hidden = q && !x.dataset.t.includes(q))); }; },
+    knoepfe: [{ text: "Abbrechen", wert: null }, { text: info ? "Freigaben speichern" : "Online stellen und freigeben", art: "primaer", wert: (s) => [...s.querySelectorAll("input[data-m]:checked:not(:disabled)")].map((c) => c.dataset.m) }] });
+  if (!w) return;
+  toast("Liste wird online gestellt …");
+  try {
+    await api("/api/online", { aktion: "freigeben", id: l.id, mails: w });
+    await listenLaden();
+    await listeOeffnen(l.id, Z.reg);
+    toast(w.length ? `Freigegeben für ${w.map(kurzName).join(", ")}. Die Kollegen sehen die Liste spätestens in ein paar Minuten.` : "Die Liste ist online.", "gut");
+  } catch (e) { await hinweis("Online freigeben", e.message); }
+}
+
+async function onlineBeenden() {
+  const l = Z.liste, info = (Z.listen.find((x) => x.id === l.id) || {}).onlineInfo;
+  const besitzer = !info || (Z.online && info.besitzer === Z.online.mail);
+  if (!(await frage("Online-Abgleich beenden?", besitzer ? "Die Liste wird vom Server genommen. Deine Kollegen behalten ihren letzten Stand, es wird aber nicht mehr abgeglichen. Deine Liste bleibt hier erhalten." : "Du verlässt die gemeinsame Liste. Dein Stand bleibt hier erhalten, wird aber nicht mehr abgeglichen.", "Beenden"))) return;
+  try { await api("/api/online", { aktion: "beenden", id: l.id }); await listenLaden(); await listeOeffnen(l.id, Z.reg); toast("Online-Abgleich beendet."); } catch (e) { fehlerToast(e); }
+}
+
 async function synchronisieren(btn) {
   const l = Z.liste;
+  if (l.online) return onlineJetzt(l.id, false, btn);
   if (!l.empfaenger) {
     const e = await dialog({ titel: "Abgleich einrichten", html: `<p>An welche E-Mail-Adresse(n) soll die Liste gesendet werden? Mehrere Kollegen kannst du mit Semikolon trennen. Die Adressen kannst du später in den Listen-Einstellungen ändern.</p><label>E-Mail-Adresse(n) der Kollegen</label><input class="feld" id="se" placeholder="v.nachname@schlueter-gabelstapler.de">`,
       knoepfe: [{ text: "Abbrechen", wert: null }, { text: "Speichern und synchronisieren", art: "primaer", wert: (s) => $("#se", s).value }] });
@@ -1201,7 +1274,8 @@ function einstellungenZeichnen(h) {
   <div class="inhalt">
     <div class="karte"><h3>Truck-Reports</h3><p>Ordner, in dem die Truck-Reports liegen (mit Unterordnern). Pro Geräteliste werden die Reports über die Seriennummer zugeordnet.</p>
       <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><span class="pfad">${esc(s.einstellungen.reportOrdner || "noch kein Ordner gewählt")}</span><button class="knopf" id="e-ro">Ordner auswählen</button></div></div>
-    <div class="karte"><h3>Abgleich mit Kollegen</h3>
+    <div class="karte"><h3>Online-Abgleich</h3><p id="e-online">Wird geprüft …</p></div>
+    <div class="karte"><h3>Abgleich per Outlook</h3>
       <label class="schalter"><input type="checkbox" id="e-auto" ${s.autoSync ? "checked" : ""}><span><b>Automatisch abgleichen</b><br><span style="color:var(--leise)">Beim Öffnen einer Liste werden neue Daten vom Kollegen übernommen, beim Schließen des Programms werden geänderte Listen gesendet – wie bei der Excel-Liste. Braucht das klassische Outlook.</span></span></label>
       <label class="schalter" style="margin-top:12px"><input type="checkbox" id="e-vorschau" ${s.vorschau ? "checked" : ""}><span><b>Änderungen vor dem Übernehmen anzeigen</b><br><span style="color:var(--leise)">Du siehst, was Kollegen geändert haben (bisher → neu), und kannst einzelne Änderungen ablehnen. Beim Schließen wird dann nur gesendet, nichts übernommen.</span></span></label></div>
     <div class="karte"><h3>Updates</h3><p>${u.verfuegbar ? `Version ${esc(u.version)} ist verfügbar.` : u.fehler ? esc(u.fehler) : "Das Programm ist aktuell."}${u.geprueft ? ` Zuletzt geprüft: ${esc(u.geprueft)}.` : ""}</p>
@@ -1298,6 +1372,19 @@ async function updateInstallieren(btn) {
 
 setInterval(() => api("/api/ping", {}).catch(() => {}), 5000);
 addEventListener("pagehide", () => navigator.sendBeacon("/api/schliessen?token=" + TOKEN));
+setInterval(async () => {
+  try {
+    const n = await api("/api/online", { aktion: "neuigkeiten" });
+    for (const m of n.meldungen) toast(m, "gut");
+    if (n.stand !== Z.onlineStand) {
+      const erst = Z.onlineStand === undefined; Z.onlineStand = n.stand;
+      if (!erst) {
+        await listenLaden();
+        if (Z.ansicht === "liste" && Z.liste && !document.querySelector(".edit, .schleier")) await listeOeffnen(Z.liste.id, Z.reg); else seitenleiste();
+      }
+    }
+  } catch {}
+}, 15000);
 setInterval(async () => { try { const alt = JSON.stringify(Z.status && Z.status.update); await statusLaden(); if (JSON.stringify(Z.status.update) !== alt && !document.querySelector(".edit, .schleier")) zeichnen(); updatePlanen(); } catch {} }, 60000);
 
 // ---------- Ereignisse ----------
@@ -1328,6 +1415,7 @@ addEventListener("keydown", (e) => {
   try {
     await statusLaden();
     api("/api/ping", {}).catch(() => {});
+    api("/api/online", { aktion: "status" }).then((s) => { Z.online = s; }).catch(() => {});
     await listenLaden();
     zeichnen();
     updatePlanen();

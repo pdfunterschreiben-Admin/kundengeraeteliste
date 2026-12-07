@@ -22,16 +22,18 @@ import (
 var webDateien embed.FS
 
 type App struct {
-	sp        *Speicher
-	token     string
+	sp          *Speicher
+	token       string
 	letzterPing time.Time
-	pingMu    sync.Mutex
-	beenden   chan struct{}
-	gemeldet  map[string]bool
-	empfangen map[string]bool
-	offen     map[string]*Offen // abgeholte Aenderungen, die auf Bestaetigung warten
-	angebote  map[string]Angebot // von Kollegen weitergegebene Listen
-	ende      sync.Once
+	pingMu      sync.Mutex
+	beenden     chan struct{}
+	gemeldet    map[string]bool
+	empfangen   map[string]bool
+	offen       map[string]*Offen  // abgeholte Aenderungen, die auf Bestaetigung warten
+	angebote    map[string]Angebot // von Kollegen weitergegebene Listen
+	meldungen   []string           // Hinweise aus dem Online-Abgleich fuer die Oberflaeche
+	stand       int                // zaehlt hoch, wenn sich Listen im Hintergrund geaendert haben
+	ende        sync.Once
 }
 
 func NeueApp(sp *Speicher) *App {
@@ -131,6 +133,7 @@ func (a *App) Handler() http.Handler {
 	api("/api/uebernehmen", a.apiUebernehmen)
 	api("/api/protokoll", a.apiProtokoll)
 	api("/api/verlauf", a.apiVerlauf)
+	api("/api/online", a.apiOnline)
 	api("/api/weitergeben", a.apiWeitergeben)
 	api("/api/weitergaben", a.apiWeitergaben)
 	api("/api/reportgeraet", a.apiReportGeraet)
@@ -195,16 +198,20 @@ func (a *App) apiEinstellungen(r *http.Request) (interface{}, error) {
 // ---------- Listen ----------
 
 type ListenInfo struct {
-	ID           string   `json:"id"`
-	Titel        string   `json:"titel"`
-	Geraete      int      `json:"geraete"`
-	Ueberfaellig int      `json:"ueberfaellig"`
-	Faellig      int      `json:"faellig"`
-	Fehlend      int      `json:"fehlend"`
-	Register     []string `json:"register"`
-	Empfaenger   string   `json:"empfaenger"`
-	SyncOffen    bool     `json:"syncOffen"`
-	Geaendert    string   `json:"geaendert"`
+	ID           string       `json:"id"`
+	Titel        string       `json:"titel"`
+	Geraete      int          `json:"geraete"`
+	Ueberfaellig int          `json:"ueberfaellig"`
+	Faellig      int          `json:"faellig"`
+	Fehlend      int          `json:"fehlend"`
+	Register     []string     `json:"register"`
+	Empfaenger   string       `json:"empfaenger"`
+	SyncOffen    bool         `json:"syncOffen"`
+	Geaendert    string       `json:"geaendert"`
+	Online       bool         `json:"online"`
+	OnlineStand  string       `json:"onlineStand,omitempty"`
+	OnlineFehler string       `json:"onlineFehler,omitempty"`
+	OnlineInfo   *OnlineListe `json:"onlineInfo,omitempty"`
 }
 
 func uvvStatus(r *Register, z *Zeile, heute time.Time) string {
@@ -230,7 +237,8 @@ func heute() time.Time {
 }
 
 func info(l *Liste) ListenInfo {
-	i := ListenInfo{ID: l.ID, Titel: l.Titel, Empfaenger: l.Empfaenger, SyncOffen: l.SyncOffen, Geaendert: l.Geaendert}
+	i := ListenInfo{ID: l.ID, Titel: l.Titel, Empfaenger: l.Empfaenger, SyncOffen: l.SyncOffen, Geaendert: l.Geaendert,
+		Online: l.Online, OnlineStand: l.OnlineStand, OnlineFehler: l.OnlineFehler, OnlineInfo: l.OnlineInfo}
 	h := heute()
 	for _, r := range l.Register {
 		i.Register = append(i.Register, r.Name)
@@ -508,6 +516,7 @@ func (a *App) apiGeraet(r *http.Request) (interface{}, error) {
 		}
 		reg.Zeilen = append(reg.Zeilen, z)
 		l.Lokal(reg, z, "(Gerät hinzugefügt)", "", "")
+		l.GeraetWiederDa(reg, z)
 		ts := Jetzt()
 		for i, s := range reg.Spalten {
 			if !IstFormelSpalte(s) && !z.Werte[i].Leer() {
@@ -523,6 +532,7 @@ func (a *App) apiGeraet(r *http.Request) (interface{}, error) {
 		}
 		a.sp.SicherungAnlegen(l, "vor dem Löschen eines Geräts")
 		l.Lokal(reg, z0, "(Gerät gelöscht)", "", "")
+		l.GeraetGeloescht(reg, z0)
 		reg.Zeilen = append(reg.Zeilen[:i], reg.Zeilen[i+1:]...)
 		return map[string]interface{}{"info": info(l)}, a.sp.Speichern(l)
 	case "verschieben":
@@ -541,8 +551,10 @@ func (a *App) apiGeraet(r *http.Request) (interface{}, error) {
 				nz.Werte[j] = z.Werte[k]
 			}
 		}
+		l.GeraetGeloescht(reg, z)
 		reg.Zeilen = append(reg.Zeilen[:i], reg.Zeilen[i+1:]...)
 		ziel.Zeilen = append(ziel.Zeilen, nz)
+		l.GeraetWiederDa(ziel, nz)
 		for j, s := range ziel.Spalten {
 			if !IstFormelSpalte(s) && !nz.Werte[j].Leer() {
 				l.ZeitSetzen(ziel, nz, s, ts)
@@ -727,12 +739,12 @@ func (a *App) apiNeu(r *http.Request) (interface{}, error) {
 // ---------- Import / Einlesen ----------
 
 type ImportErgebnis struct {
-	Datei   string `json:"datei"`
-	ID      string `json:"id,omitempty"`
-	Titel   string `json:"titel,omitempty"`
-	Geraete int    `json:"geraete"`
-	Status  string `json:"status"` // neu | ersetzt | abgeglichen | vorhanden | fehler
-	Text    string `json:"text"`
+	Datei     string `json:"datei"`
+	ID        string `json:"id,omitempty"`
+	Titel     string `json:"titel,omitempty"`
+	Geraete   int    `json:"geraete"`
+	Status    string `json:"status"` // neu | ersetzt | abgeglichen | vorhanden | fehler
+	Text      string `json:"text"`
 	Vorhanden string `json:"vorhanden,omitempty"`
 	Pfad      string `json:"pfad,omitempty"`
 }
@@ -916,9 +928,20 @@ func (a *App) apiEinlesen(r *http.Request) (interface{}, error) {
 }
 
 func (a *App) apiLoeschen(r *http.Request) (interface{}, error) {
+	id := r.URL.Query().Get("id")
+	a.sp.mu.Lock()
+	l := a.sp.Holen(id)
+	online := l != nil && l.Online
+	a.sp.mu.Unlock()
+	if online {
+		// sonst kaeme die Liste beim naechsten Online-Abgleich wieder
+		if err := a.OnlineBeenden(id); err != nil {
+			return nil, errors.New("Die Liste wird online abgeglichen und konnte nicht vom Server genommen werden: " + err.Error())
+		}
+	}
 	a.sp.mu.Lock()
 	defer a.sp.mu.Unlock()
-	return nil, a.sp.Loeschen(r.URL.Query().Get("id"))
+	return nil, a.sp.Loeschen(id)
 }
 
 func (a *App) dlExport(w http.ResponseWriter, r *http.Request) {
@@ -1424,4 +1447,75 @@ func (a *App) apiWeitergaben(r *http.Request) (interface{}, error) {
 		ang = []Angebot{}
 	}
 	return ang, nil
+}
+
+func (a *App) apiOnline(r *http.Request) (interface{}, error) {
+	var in struct {
+		Aktion string   `json:"aktion"`
+		ID     string   `json:"id"`
+		Mails  []string `json:"mails"`
+	}
+	if err := lesen(r, &in); err != nil {
+		return nil, err
+	}
+	switch in.Aktion {
+	case "status":
+		n, err := onlineAnmeldung()
+		st := map[string]interface{}{"eingerichtet": onlineURL() != ""}
+		if err != nil {
+			st["fehler"] = err.Error()
+		} else {
+			st["name"], st["mail"] = n.Name, n.Mail
+		}
+		return st, nil
+	case "neuigkeiten":
+		a.pingMu.Lock()
+		m, stand := a.meldungen, a.stand
+		a.meldungen = nil
+		a.pingMu.Unlock()
+		if m == nil {
+			m = []string{}
+		}
+		return map[string]interface{}{"meldungen": m, "stand": stand}, nil
+	case "nutzer":
+		x, err := onlineAnfrage("nutzer", nil)
+		if err != nil {
+			return nil, err
+		}
+		return x.Nutzer, nil
+	case "abgleich":
+		erg, err := a.OnlineAbgleich(in.ID)
+		if err != nil {
+			return nil, err
+		}
+		a.sp.mu.Lock()
+		defer a.sp.mu.Unlock()
+		l := a.sp.Holen(in.ID)
+		if l == nil {
+			return nil, fehler(404, "Liste nicht gefunden")
+		}
+		txt := "Online abgeglichen – du hast den aktuellen Stand."
+		if erg.Geraete > 0 || erg.Neu > 0 || erg.Geloescht > 0 {
+			txt = fmt.Sprintf("Online abgeglichen: %d Gerät(e) aktualisiert, %d neu, %d gelöscht. Details im Sync-Protokoll.", erg.Geraete, erg.Neu, erg.Geloescht)
+		}
+		return map[string]interface{}{"text": txt + erg.Warnungen(), "info": info(l)}, nil
+	case "freigeben":
+		ol, err := a.OnlineFreigeben(in.ID, in.Mails)
+		if err != nil {
+			return nil, err
+		}
+		return ol, nil
+	case "beenden":
+		return map[string]bool{"ok": true}, a.OnlineBeenden(in.ID)
+	case "suchen":
+		m, err := a.OnlineNeue()
+		if err != nil {
+			return nil, err
+		}
+		if m == nil {
+			m = []string{}
+		}
+		return m, nil
+	}
+	return nil, errors.New("unbekannte Aktion")
 }

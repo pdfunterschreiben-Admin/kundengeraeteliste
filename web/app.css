@@ -281,3 +281,9 @@ table.vorschau td.alt { color: var(--leise); text-decoration: line-through; text
 table.vorschau td.neu { font-weight: 600; color: #1d6b3a; }
 
 .foto-zeile { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin: 4px 0 10px; }
+
+/* Online-Abgleich */
+.liste-eintrag .wolke { display: inline-flex; width: 15px; height: 15px; margin-left: 6px; opacity: .75; flex: none; }
+.liste-eintrag .wolke svg { width: 15px; height: 15px; fill: #8fb4d9; }
+.liste-eintrag .wolke.fehler svg { fill: #e08a3c; }
+.online-marke { color: #2d6aa6; font-weight: 600; }

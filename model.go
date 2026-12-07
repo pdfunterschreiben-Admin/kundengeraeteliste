@@ -88,6 +88,35 @@ type Liste struct {
 	ReportOrdner  string             `json:"reportOrdner,omitempty"` // eigener Truck-Report-Ordner (leer = allgemeiner)
 	Geaendert     string             `json:"geaendert,omitempty"`
 	Angelegt      string             `json:"angelegt,omitempty"`
+	Geloescht     map[string]float64 `json:"geloescht,omitempty"` // geloeschte Geraete (Praefix+Schluessel -> Zeit), fuer den Online-Abgleich
+	Online        bool               `json:"online,omitempty"`        // wird ueber den Server abgeglichen
+	OnlineVersion int                `json:"onlineVersion,omitempty"` // Stand auf dem Server beim letzten Abgleich
+	OnlineHash    string             `json:"onlineHash,omitempty"`    // Pruefsumme des zuletzt abgeglichenen Inhalts
+	OnlineStand   string             `json:"onlineStand,omitempty"`   // Zeitpunkt des letzten erfolgreichen Abgleichs
+	OnlineFehler  string             `json:"onlineFehler,omitempty"`
+	OnlineInfo    *OnlineListe       `json:"onlineInfo,omitempty"`    // Besitzer und Freigaben laut Server
+}
+
+// GeraetGeloescht merkt sich das Loeschen eines Geraets, damit es beim Online-Abgleich nicht zurueckkommt.
+func (l *Liste) GeraetGeloescht(r *Register, z *Zeile) {
+	k := r.GeraeteSchluessel(z, r.DoppelteSN())
+	if k == "|" {
+		return
+	}
+	if l.Geloescht == nil {
+		l.Geloescht = map[string]float64{}
+	}
+	l.Geloescht[r.Praefix()+k] = Jetzt()
+}
+
+// GeraetWiederDa hebt eine Loeschmarke auf (Geraet neu angelegt oder hierher verschoben).
+func (l *Liste) GeraetWiederDa(r *Register, z *Zeile) {
+	if l.Geloescht == nil {
+		return
+	}
+	k := r.GeraeteSchluessel(z, r.DoppelteSN())
+	delete(l.Geloescht, r.Praefix()+k)
+	delete(l.Geloescht, r.Praefix()+Schluessel(r.Wert(z, spSN).Text()))
 }
 
 const (

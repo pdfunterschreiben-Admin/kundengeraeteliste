@@ -183,11 +183,40 @@ func (s *Speicher) Wiederherstellen(id, datei string) (*Liste, error) {
 	if err := json.Unmarshal(b, &sd); err != nil || sd.Liste == nil {
 		return nil, errors.New("Sicherung ist beschädigt")
 	}
-	if akt := s.listen[id]; akt != nil {
+	neu := sd.Liste
+	akt := s.listen[id]
+	if akt != nil {
 		s.SicherungAnlegen(akt, "vor dem Wiederherstellen")
 	}
-	sd.Liste.ID = id
-	return sd.Liste, s.Speichern(sd.Liste)
+	neu.ID = id
+	if akt != nil && akt.Online {
+		// Online-Liste: der wiederhergestellte Stand soll beim Abgleich gewinnen
+		neu.Online, neu.OnlineVersion, neu.OnlineHash, neu.OnlineInfo, neu.ListenID = true, akt.OnlineVersion, akt.OnlineHash, akt.OnlineInfo, akt.ListenID
+		neu.Geloescht = akt.Geloescht
+		ts := Jetzt()
+		behalten := map[string]bool{}
+		for _, r := range neu.Register {
+			for _, z := range r.Zeilen {
+				behalten[r.Praefix()+r.GeraeteSchluessel(z, r.DoppelteSN())] = true
+				neu.GeraetWiederDa(r, z)
+				for i, sp := range r.Spalten {
+					if !IstFormelSpalte(sp) && i < len(z.Werte) {
+						neu.ZeitSetzen(r, z, sp, ts)
+					}
+				}
+			}
+		}
+		for _, r := range akt.Register {
+			for _, z := range r.Zeilen {
+				if !behalten[r.Praefix()+r.GeraeteSchluessel(z, r.DoppelteSN())] {
+					neu.GeraetGeloescht(r, z)
+				}
+			}
+		}
+	} else if akt == nil {
+		neu.Online, neu.OnlineVersion, neu.OnlineHash, neu.OnlineInfo, neu.OnlineFehler = false, 0, "", nil, ""
+	}
+	return neu, s.Speichern(neu)
 }
 
 // Liste, die per Sicherung geloescht wurde, wiederfinden
