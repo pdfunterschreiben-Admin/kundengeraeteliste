@@ -86,15 +86,20 @@ jobs:
           gradle -p android assembleRelease --no-daemon --stacktrace
           cp android/app/build/outputs/apk/release/app-release.apk Kundengeraeteliste.apk
           ls -la Kundengeraeteliste.apk
+          unzip -l Kundengeraeteliste.apk | grep -E "lib/arm64-v8a/libkgl.so|classes.dex"
+          unzip -l Kundengeraeteliste.apk | grep -q "lib/arm64-v8a/libkgl.so"
       - uses: actions/upload-artifact@v4
         with:
           name: Kundengeraeteliste-apk
           path: Kundengeraeteliste.apk
       - name: Ins Release legen
-        if: needs.build.outputs.neu == 'true' && steps.k.outputs.echt == 'true'
+        if: steps.k.outputs.echt == 'true'
         run: |
-          if gh release view "v${{ steps.v.outputs.version }}" >/dev/null 2>&1; then
-            gh release upload "v${{ steps.v.outputs.version }}" Kundengeraeteliste.apk --clobber
+          V="v${{ steps.v.outputs.version }}"
+          gh release view "$V" >/dev/null 2>&1 || exit 0
+          # neue Version oder im Release fehlt das APK noch
+          if [ "${{ needs.build.outputs.neu }}" = "true" ] || ! gh release view "$V" --json assets -q '.assets[].name' | grep -qx Kundengeraeteliste.apk; then
+            gh release upload "$V" Kundengeraeteliste.apk --clobber
           fi
         env:
           GH_TOKEN: ${{ github.token }}
