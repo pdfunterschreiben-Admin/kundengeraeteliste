@@ -94,5 +94,11 @@ func InstallOrdner() string                                       { h, _ := os.U
 func Verknuepfungen(exe string) error                             { return nil }
 func NeuStarten(exe string, args ...string) error                 { return exec.Command(exe, args...).Start() }
 
-func SymbolAktualisieren()                     {}
-func TextErkennen(bild string) (string, error) { return "", errNurWindows }
+func SymbolAktualisieren() {}
+func TextErkennen(bild string) (string, error) {
+	if u := os.Getenv("KGL_OCR"); u != "" {
+		ocrQuelle = "Google ML Kit"
+		return textErkennenDienst(u, bild)
+	}
+	return "", errors.New("Texterkennung gibt es nur unter Windows und in der Handy-App")
+}

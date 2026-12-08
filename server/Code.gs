@@ -24,7 +24,7 @@ function doPost(e) {
     if (ak === 'bestaetigen') return out(bestaetigen(d));
     if (ak === 'start') return out(startPruefen(d));
     const nutzer = anmelden(d);
-    if (d.pub) pubMerken(nutzer, d.pub);
+    if (d.pub) { nutzer.pub = clean(d.pub, 100); pubMerken(nutzer, d.pub); }
     switch (String(d.aktion || '')) {
       case 'hallo': return out({ ok: true, name: nutzer.name, mail: nutzer.mail });
       case 'listen': return out({ ok: true, listen: meineListen(nutzer) });
@@ -158,13 +158,14 @@ function alleNutzer() {
     const m = String(r[1]).trim().toLowerCase();
     if (!m || seen[m] || String(r[6]).trim().toLowerCase() !== 'ja' || String(r[7]).trim().toLowerCase() === 'ja') return;
     seen[m] = true;
-    outL.push({ name: String(r[0]).trim(), mail: m, pub: pubs[m] || '' });
+    outL.push({ name: String(r[0]).trim(), mail: m, pub: (pubs[m] || []).slice(-1)[0] || '' });
   });
   outL.sort(function (a, b) { return a.name.localeCompare(b.name); });
   return outL;
 }
 
-// ---------- Öffentliche Schlüssel der Rechner (Blatt „Schlüssel“: E-Mail | Schlüssel | Aktualisiert) ----------
+// ---------- Öffentliche Schlüssel der Geräte (Blatt „Schlüssel“: E-Mail | Schlüssel | Aktualisiert) ----------
+// Pro E-Mail kann es mehrere Geräte geben (Rechner, Handy) – jedes hat seinen eigenen Schlüssel.
 function pubBlatt() {
   const ss = blatt().getParent();
   let s = ss.getSheetByName('Schlüssel');
@@ -173,39 +174,57 @@ function pubBlatt() {
 }
 
 function allePubs() {
-  const c = CacheService.getScriptCache().get('pubs');
+  const c = CacheService.getScriptCache().get('pubs2');
   if (c) return JSON.parse(c);
   const s = pubBlatt(), n = s.getLastRow() - 1, m = {};
-  if (n > 0) s.getRange(2, 1, n, 2).getValues().forEach(function (r) { if (r[0]) m[String(r[0]).toLowerCase()] = String(r[1]); });
-  CacheService.getScriptCache().put('pubs', JSON.stringify(m), 300);
+  if (n > 0) s.getRange(2, 1, n, 2).getValues().forEach(function (r) {
+    const k = String(r[0]).toLowerCase(), p = String(r[1]);
+    if (!k || !p) return;
+    (m[k] = m[k] || []);
+    if (m[k].indexOf(p) < 0) m[k].push(p);
+  });
+  CacheService.getScriptCache().put('pubs2', JSON.stringify(m), 300);
   return m;
 }
 
 function pubMerken(nutzer, pub) {
   pub = clean(pub, 100);
-  if (!/^[A-Za-z0-9+\/=]{40,60}$/.test(pub) || allePubs()[nutzer.mail] === pub) return;
-  const s = pubBlatt(), n = s.getLastRow() - 1;
-  const v = n > 0 ? s.getRange(2, 1, n, 1).getValues() : [];
-  for (let i = 0; i < v.length; i++) {
-    if (String(v[i][0]).toLowerCase() === nutzer.mail) { s.getRange(i + 2, 2, 1, 2).setValues([[pub, new Date()]]); CacheService.getScriptCache().remove('pubs'); return; }
-  }
-  s.appendRow([nutzer.mail, pub, new Date()]);
-  CacheService.getScriptCache().remove('pubs');
+  if (!/^[A-Za-z0-9+\/=]{40,60}$/.test(pub) || (allePubs()[nutzer.mail] || []).indexOf(pub) >= 0) return;
+  const lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    const s = pubBlatt(), n = s.getLastRow() - 1;
+    const v = n > 0 ? s.getRange(2, 1, n, 2).getValues() : [];
+    for (let i = 0; i < v.length; i++) if (String(v[i][0]).toLowerCase() === nutzer.mail && String(v[i][1]) === pub) return;
+    s.appendRow([nutzer.mail, pub, new Date()]);
+    CacheService.getScriptCache().remove('pubs2');
+  } finally { lock.releaseLock(); }
+}
+
+// verpackte Schlüssel einer Liste: { "mail|pub": { pub, k } } (ältere Einträge nur mit "mail" als Schlüssel)
+function hatSchluessel(e, mail, pub) {
+  return Object.keys(e.schluessel).some(function (key) {
+    const x = e.schluessel[key];
+    return x && x.pub === pub && key.split('|')[0] === mail;
+  });
 }
 
 // Mitglieder, für die noch kein (passender) verpackter Listen-Schlüssel da ist
 function bedarf(e) {
   const pubs = allePubs(), res = [];
   [e.besitzer].concat(e.freigaben).forEach(function (m) {
-    const k = e.schluessel[m];
-    if (pubs[m] && (!k || k.pub !== pubs[m])) res.push({ mail: m, pub: pubs[m] });
+    (pubs[m] || []).forEach(function (p) { if (!hatSchluessel(e, m, p)) res.push({ mail: m, pub: p }); });
   });
   return res;
 }
 
 function meinSchluessel(e, nutzer) {
-  const k = e.schluessel[nutzer.mail], p = allePubs()[nutzer.mail];
-  return k && k.pub === p ? k.k : '';
+  const p = nutzer.pub || (allePubs()[nutzer.mail] || []).slice(-1)[0];
+  for (const key in e.schluessel) {
+    const x = e.schluessel[key];
+    if (x && x.pub === p && key.split('|')[0] === nutzer.mail) return x.k;
+  }
+  return '';
 }
 
 // verpackte Schlüssel ablegen: { mail: { pub, k } }
@@ -221,7 +240,7 @@ function schluesselAblegen(nutzer, d) {
     Object.keys(d.schluessel || {}).forEach(function (m) {
       const x = d.schluessel[m];
       if (mitglieder.indexOf(m) >= 0 && x && /^[A-Za-z0-9+\/=]{20,400}$/.test(String(x.k)) && /^[A-Za-z0-9+\/=]{40,60}$/.test(String(x.pub)))
-        e.schluessel[m] = { pub: String(x.pub), k: String(x.k) };
+        e.schluessel[m + '|' + String(x.pub)] = { pub: String(x.pub), k: String(x.k) };
     });
     s.getRange(row, 10).setValue(JSON.stringify(e.schluessel));
     return { ok: true };
@@ -300,7 +319,7 @@ function speichern(nutzer, d) {
     if (row < 0) {
       const f = ordner().createFile(lid + '.kgl', daten, 'text/plain');
       const sk = {}, x = d.schluessel && d.schluessel[nutzer.mail];
-      if (x && x.k && x.pub) sk[nutzer.mail] = { pub: String(x.pub), k: String(x.k) };
+      if (x && x.k && x.pub) sk[nutzer.mail + '|' + String(x.pub)] = { pub: String(x.pub), k: String(x.k) };
       s.appendRow([lid, titel, nutzer.mail, '', 1, now, nutzer.name, f.getId(), geraete, JSON.stringify(sk)]);
       return { ok: true, version: 1, neu: true };
     }

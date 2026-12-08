@@ -169,7 +169,7 @@ func (a *App) apiStatus(r *http.Request) (interface{}, error) {
 	defer a.sp.mu.Unlock()
 	return map[string]interface{}{
 		"version": Version, "benutzer": BenutzerName(), "update": AktuellesUpdate(),
-		"einstellungen": a.sp.Einst, "autoSync": a.sp.Einst.AutoSyncAn(), "vorschau": a.sp.Einst.VorschauAn(), "daten": a.sp.Basis,
+		"einstellungen": a.sp.Einst, "autoSync": a.sp.Einst.AutoSyncAn() && !AufHandy(), "handy": AufHandy(), "vorschau": a.sp.Einst.VorschauAn(), "daten": a.sp.Basis,
 	}, nil
 }
 
@@ -1397,7 +1397,7 @@ func (a *App) apiTypenschild(r *http.Request) (interface{}, error) {
 	if err != nil {
 		return nil, err
 	}
-	quelle := "Windows"
+	quelle := ocrQuelle
 	if strings.TrimSpace(text) == "" {
 		return nil, errors.New("Im Foto wurde kein Text erkannt. Bitte näher, gerade und bei gutem Licht fotografieren.")
 	}

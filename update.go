@@ -189,6 +189,9 @@ func UpdateInstallieren() error {
 }
 
 func AltesUpdateAufraeumen() {
+	if AufHandy() {
+		return
+	}
 	if exe, err := os.Executable(); err == nil {
 		for i := 0; i < 10; i++ {
 			if err := os.Remove(exe + ".alt"); err == nil || os.IsNotExist(err) {

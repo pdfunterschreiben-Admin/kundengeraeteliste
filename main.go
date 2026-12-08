@@ -22,6 +22,7 @@ func main() {
 			warten = true
 		}
 	}
+	handyVorbereiten()
 	AltesUpdateAufraeumen()
 	daten := DatenOrdner()
 	os.MkdirAll(daten, 0o755)
@@ -64,6 +65,9 @@ func main() {
 	go srv.Serve(ln)
 
 	go func() {
+		if AufHandy() {
+			return // Updates holt die Handy-App selbst
+		}
 		sp.mu.Lock()
 		test := sp.Einst.Testversionen
 		sp.mu.Unlock()

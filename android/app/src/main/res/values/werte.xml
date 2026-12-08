@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="rot">#C8102E</color>
+    <color name="dunkel">#1E2228</color>
+    <color name="symbol_hinten">#D01428</color>
+    <style name="Thema" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:statusBarColor">@color/dunkel</item>
+        <item name="android:navigationBarColor">#FFFFFF</item>
+        <item name="android:windowLightNavigationBar">true</item>
+        <item name="android:colorAccent">@color/rot</item>
+        <item name="android:colorPrimary">@color/rot</item>
+        <item name="android:windowBackground">@color/dunkel</item>
+    </style>
+</resources>

@@ -5,6 +5,11 @@ const TOKEN = (location.hash.match(/t=([0-9a-f]+)/) || [])[1] || sessionStorage.
 if (TOKEN) sessionStorage.setItem("kgl-token", TOKEN);
 history.replaceState(null, "", location.pathname);
 
+// Handy: Android-App (oder schmales Fenster)
+const APP = window.KGLAndroid || null;
+const HANDY = !!APP || matchMedia("(max-width: 720px)").matches;
+document.body.classList.toggle("handy", HANDY);
+
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -138,7 +143,8 @@ function dialog({ titel, html = "", knoepfe = [{ text: "OK", wert: true, art: "p
     s.addEventListener("mouseup", (e) => { if (e.target === s && s.dataset.weg) zu(null); delete s.dataset.weg; });
     document.addEventListener("keydown", taste);
     document.body.append(s);
-    const f = s.querySelector("input:not([type=radio]):not([type=checkbox]), textarea, select") || s.querySelector("footer .primaer");
+    // auf dem Handy nicht gleich die Tastatur aufklappen
+    const f = (HANDY ? null : s.querySelector("input:not([type=radio]):not([type=checkbox]), textarea, select")) || s.querySelector("footer .primaer");
     if (f) setTimeout(() => f.focus(), 30);
     if (beimOeffnen) beimOeffnen(s);
   });
@@ -179,7 +185,8 @@ function seitenleiste() {
   const el = $("#listen");
   const liste = Z.listen.filter((l) => !q || l.titel.toLowerCase().includes(q));
   if (!Z.listen.length) {
-    el.innerHTML = `<div class="leer-hinweis">Noch keine Gerätelisten. Lege eine neue an oder importiere deine Excel-Listen.</div>`;
+    el.innerHTML = HANDY ? `<div class="leer-hinweis">Noch keine Gerätelisten auf dem Handy.<br><br>Listen, die am Rechner online freigegeben sind (Mehr → Online freigeben), erscheinen hier automatisch. Beim ersten Mal muss das Programm am Rechner einmal laufen, damit das Handy den Schlüssel bekommt – das kann ein paar Minuten dauern.</div>`
+      : `<div class="leer-hinweis">Noch keine Gerätelisten. Lege eine neue an oder importiere deine Excel-Listen.</div>`;
   } else {
     el.innerHTML = liste.map((l) => `
       <button class="liste-eintrag ${Z.ansicht === "liste" && Z.liste && Z.liste.id === l.id ? "aktiv" : ""}" data-id="${l.id}">
@@ -238,12 +245,39 @@ async function automatischEmpfangen(id) {
 // ---------- Zeichnen ----------
 function zeichnen() {
   const h = $("#haupt");
+  document.body.classList.toggle("zeigt-haupt", Z.ansicht !== "start");
+  document.body.classList.toggle("zeigt-liste", Z.ansicht === "liste" && !!Z.liste);
+  if (HANDY) { h.scrollTop = 0; setTimeout(zurueckKnopf, 0); }
   if (Z.ansicht === "liste" && Z.liste) return listeZeichnen(h);
   if (Z.ansicht === "einstellungen") return einstellungenZeichnen(h);
   if (Z.ansicht === "hilfe") return hilfeZeichnen(h);
-  if (Z.ansicht === "start" && Z.listen.length) { h.innerHTML = updateBand(); updateBandVerbinden(h); return; }
+  if (Z.ansicht === "start" && (Z.listen.length || HANDY)) { h.innerHTML = updateBand(); updateBandVerbinden(h); return; }
   return uebersichtZeichnen(h);
 }
+
+// ----- Handy: Zurück zur Listenübersicht -----
+function zurueckKnopf() {
+  if (!HANDY || Z.ansicht === "start") return;
+  const kz = $("#haupt .kopf-zeile");
+  if (!kz || $(".zurueck", kz)) return;
+  const b = document.createElement("button");
+  b.className = "zurueck"; b.setAttribute("aria-label", "Zurück zu den Listen");
+  b.innerHTML = '<svg viewBox="0 0 24 24"><path d="M15.4 7.4 14 6l-6 6 6 6 1.4-1.4L10.8 12z"/></svg>';
+  b.onclick = zurStart;
+  kz.prepend(b);
+}
+function zurStart() { Z.ansicht = "start"; Z.liste = null; seitenleiste(); zeichnen(); }
+// Zurück-Taste des Handys (ruft die App auf): true = erledigt
+window.kglZurueck = () => {
+  const m = $(".menue"); if (m) { m.remove(); return true; }
+  if ($(".schleier")) { document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })); return true; }
+  if ($("#anmelde-seite")) return false;
+  if (Z.ansicht !== "start") { zurStart(); return true; }
+  return false;
+};
+window.kglWieder = () => { // App kommt in den Vordergrund
+  listenLaden().then(() => { if (Z.ansicht === "liste" && Z.liste && !document.querySelector(".edit, .schleier")) listeOeffnen(Z.liste.id, Z.reg); }).catch(() => {});
+};
 
 function updateBand() {
   const u = Z.status && Z.status.update;
@@ -295,6 +329,13 @@ async function uebersichtZeichnen(h) {
     const el = $("#faellig");
     if (!f.length) { el.innerHTML = `<p style="color:var(--leise)">In diesem Zeitraum ist keine UVV fällig.</p>`; return; }
     f.sort((a, b) => a.naechste.localeCompare(b.naechste));
+    if (HANDY) {
+      el.innerHTML = `<div class="karten">${f.map((x, i) => `<button class="karte-geraet ${x.status}" data-i="${i}"><div class="k-kopf"><span class="k-nr">${esc(x.liste.replace(/^Geräteliste\s+/i, ""))}</span>${plakette(datum(x.naechste), x.status)}</div>
+        <div class="k-typ">${esc([x.nummer, x.typ, x.sn && "SN " + x.sn].filter(Boolean).join(" · "))}</div>
+        <div class="k-fakten"><span>${esc(x.register)}</span><span><b>${x.tage < 0 ? `seit ${-x.tage} Tagen` : x.tage === 0 ? "heute" : `in ${x.tage} Tagen`}</b></span></div></button>`).join("")}</div>`;
+      el.onclick = (e) => { const r = e.target.closest(".karte-geraet"); if (r) { const x = f[+r.dataset.i]; listeOeffnen(x.listeId, x.regIndex, x.zeileId); } };
+      return;
+    }
     el.innerHTML = `<table class="einfach"><thead><tr><th>Nächste UVV</th><th>Kunde</th><th>Standort</th><th>Nummer</th><th>Typ</th><th>Seriennummer</th><th>Wann</th></tr></thead><tbody>
       ${f.map((x, i) => `<tr class="klick" data-i="${i}"><td>${plakette(datum(x.naechste), x.status)}</td><td>${esc(x.liste.replace(/^Geräteliste\s+/i, ""))}</td><td>${esc(x.register)}</td><td>${esc(x.nummer)}</td><td>${esc(x.typ)}</td><td>${esc(x.sn)}</td>
       <td>${x.tage < 0 ? `seit ${-x.tage} Tagen` : x.tage === 0 ? "heute" : `in ${x.tage} Tagen`}</td></tr>`).join("")}</tbody></table>`;
@@ -349,6 +390,15 @@ function listeZeichnen(h) {
   <div id="bereich" style="display:flex;flex-direction:column;flex:1"></div>`;
   updateBandVerbinden(h);
   statusZeile();
+  if (HANDY) {
+    let fab = $("#handy-fab");
+    if (!fab) {
+      fab = document.createElement("button"); fab.id = "handy-fab"; fab.setAttribute("aria-label", "Gerät hinzufügen");
+      fab.innerHTML = '<svg viewBox="0 0 24 24"><path d="M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6z"/></svg>';
+      document.body.append(fab);
+    }
+    fab.onclick = geraetHinzufuegen;
+  }
   $("#titel").onclick = listenEinstellungen;
   $("#b-sync").onclick = (e) => synchronisieren(e.currentTarget);
   $("#b-geraet").onclick = geraetHinzufuegen;
@@ -373,6 +423,7 @@ function listeZeichnen(h) {
 
 function bereichZeichnen() {
   $("#b-geraet").hidden = Z.reg === "reports";
+  if ($("#handy-fab")) $("#handy-fab").hidden = Z.reg === "reports";
   if (Z.reg === "reports") return reportsZeichnen();
   tabelleZeichnen();
 }
@@ -511,6 +562,7 @@ function breitenZiehen(b, l, reg) {
 }
 
 function tabelleZeichnen() {
+  if (HANDY) return kartenZeichnen();
   const l = Z.liste, reg = l.register[Z.reg];
   const alle = reg.zeilen;
   const zaehl = { alle: alle.length, ueberfaellig: 0, faellig: 0, fehlt: 0 };
@@ -585,6 +637,128 @@ function tabelleZeichnen() {
 }
 
 function zeileFinden(reg, id) { return reg.zeilen.find((z) => z.id === id); }
+
+// ----- Handy: Geräte als Karten -----
+const KARTE_FEST = ["Nummer", "Typ", "Seriennummer", "Nächste UVV", "Letzte UVV", "Betriebsstunden", "Wartung"];
+function karteHTML(reg, z) {
+  const st = uvvStatus(reg, z);
+  const t = (s) => anzeige(s, wert(reg, z, s));
+  const nr = t("Nummer"), typ = t("Typ"), sn = t("Seriennummer");
+  const doppelt = normSN(wert(reg, z, "Seriennummer").v) && DOPPELT.has(geraetKey(reg, z));
+  const fakten = [];
+  if (spalteIdx(reg, "Letzte UVV") >= 0) fakten.push(`<span${!wert(reg, z, "Letzte UVV").t && sn ? ' class="fehlt"' : ""}>Letzte UVV <b>${esc(t("Letzte UVV") || "fehlt")}</b></span>`);
+  if (spalteIdx(reg, "Betriebsstunden") >= 0) fakten.push(`<span${!wert(reg, z, "Betriebsstunden").t && sn ? ' class="fehlt"' : ""}>Std. <b>${esc(t("Betriebsstunden") || "fehlt")}</b></span>`);
+  if (t("Wartung")) fakten.push(`<span>Wartung <b>${esc(t("Wartung"))}</b></span>`);
+  const rest = reg.spalten.filter((s) => !KARTE_FEST.some((f) => gleich(f, s)) && !istFormel(s) && t(s))
+    .map((s) => `<div class="k-rest"><span>${esc(s)}</span> ${esc(t(s))}</div>`).join("");
+  const notizen = Object.keys(z.notizen || {}).length;
+  return `<button class="karte-geraet ${st}" data-z="${esc(z.id)}">
+    <div class="k-kopf"><span class="k-nr">${esc(nr || typ || "ohne Nummer")}</span>${plakette(naechsteUVV(reg, z), st) || (sn ? '<span class="plakette fehlt">UVV fehlt</span>' : "")}</div>
+    <div class="k-typ">${nr && typ ? esc(typ) + " · " : ""}SN ${esc(sn || "–")}${doppelt ? ' <span class="k-warn">⚠ doppelt</span>' : ""}${notizen ? ' <span class="k-notiz" title="Kommentar">✎</span>' : ""}</div>
+    <div class="k-fakten">${fakten.join("")}</div>${rest}</button>`;
+}
+
+function kartenZeichnen() {
+  const l = Z.liste, reg = l.register[Z.reg];
+  const alle = reg.zeilen;
+  const zaehl = { alle: alle.length, ueberfaellig: 0, faellig: 0, fehlt: 0 };
+  alle.forEach((z) => {
+    const st = uvvStatus(reg, z);
+    if (st === "ueberfaellig") zaehl.ueberfaellig++;
+    if (st === "faellig") zaehl.faellig++;
+    if (st === "fehlt" || (spalteIdx(reg, "Betriebsstunden") >= 0 && wert(reg, z, "Seriennummer").t && !wert(reg, z, "Betriebsstunden").t)) zaehl.fehlt++;
+  });
+  const zeilen = zeilenAuswahl(reg);
+  DOPPELT = doppelteSN();
+  const b = $("#bereich");
+  const sortOpt = [["", "Reihenfolge der Liste"], ...reg.spalten.map((s, i) => [String(i), s])];
+  b.innerHTML = `
+  <div class="werkzeug">
+    <input class="feld suche" id="suche" type="search" placeholder="Nummer, Typ, Seriennummer …" value="${esc(Z.suche)}" autocomplete="off">
+    <div class="filter" id="filter">
+      <button data-f="alle">Alle<b>${zaehl.alle}</b></button>
+      <button data-f="ueberfaellig">Überfällig<b>${zaehl.ueberfaellig}</b></button>
+      <button data-f="faellig">30 Tage<b>${zaehl.faellig}</b></button>
+      <button data-f="fehlt">Fehlt<b>${zaehl.fehlt}</b></button>
+    </div>
+    <label class="sortieren">Sortieren <select class="feld klein" id="sortieren">${sortOpt.map(([v, t]) => `<option value="${v}" ${(Z.sort ? String(Z.sort.i) : "") === v ? "selected" : ""}>${esc(t)}</option>`).join("")}</select></label>
+  </div>
+  <div class="karten">${zeilen.map((z) => karteHTML(reg, z)).join("") || `<p class="leer-karten">${alle.length ? "Keine Geräte für diese Auswahl." : "Noch keine Geräte in diesem Register. Tippe unten auf +, um das erste anzulegen."}</p>`}</div>
+  <div class="fuss-info"><div><strong>Anzahl Geräte: ${alle.filter((z) => wert(reg, z, "Seriennummer").t).length}</strong>${zeilen.length !== alle.length ? ` · angezeigt ${zeilen.length}` : ""}</div></div>`;
+  $$("#filter button").forEach((x) => x.classList.toggle("aktiv", x.dataset.f === Z.filter));
+  $("#filter").onclick = (e) => { const x = e.target.closest("button"); if (x) { Z.filter = x.dataset.f; kartenZeichnen(); } };
+  $("#sortieren").onchange = (e) => { Z.sort = e.target.value === "" ? null : { i: +e.target.value, ab: false }; kartenZeichnen(); };
+  const s = $("#suche");
+  s.oninput = () => {
+    Z.suche = s.value;
+    const k = $(".karten", b), zl = zeilenAuswahl(reg);
+    k.innerHTML = zl.map((z) => karteHTML(reg, z)).join("") || '<p class="leer-karten">Keine Geräte für diese Auswahl.</p>';
+  };
+  $(".karten", b).onclick = (e) => {
+    const k = e.target.closest(".karte-geraet"); if (!k) return;
+    geraetBearbeitenHandy(zeileFinden(reg, k.dataset.z));
+  };
+  if (Z.markieren) {
+    const k = $(`.karte-geraet[data-z="${CSS.escape(Z.markieren)}"]`, b);
+    if (k) { k.classList.add("markiert"); setTimeout(() => k.scrollIntoView({ block: "center" }), 50); }
+    Z.markieren = null;
+  }
+}
+
+// Gerät auf dem Handy bearbeiten (alle Felder in einem Fenster)
+async function geraetBearbeitenHandy(z) {
+  const l = Z.liste, reg = l.register[Z.reg], regIdx = Z.reg;
+  const felder = reg.spalten.map((s, i) => [s, i]).filter(([s]) => !istFormel(s));
+  const titel = [wert(reg, z, "Nummer").v, wert(reg, z, "Typ").v].filter(Boolean).join(" · ") || "Gerät";
+  const hatLetzte = spalteIdx(reg, "Letzte UVV") >= 0;
+  const jetztMonat = () => { const d = new Date(); return String(d.getMonth() + 1).padStart(2, "0") + "/" + d.getFullYear(); };
+  const html = `<div class="handy-status">${plakette(naechsteUVV(reg, z), uvvStatus(reg, z)) || '<span class="plakette fehlt">Nächste UVV: noch kein Datum</span>'}
+      ${hatLetzte ? `<button type="button" class="knopf" id="h-uvv">UVV heute gemacht</button>` : ""}</div>
+    <div class="zeile2">${felder.map(([s, i]) => {
+      const v = eingabeText(s, z.werte[i]), notiz = (z.notizen || {})[s];
+      const art = istDatumSpalte(s) && !gleich(s, "Wartung") ? 'placeholder="MM/JJJJ"' : gleich(s, "Betriebsstunden") ? 'inputmode="numeric"' : "";
+      return `<div ${zellKlasse(s) === "breit" ? 'style="grid-column:1/-1"' : ""}><label>${esc(s)}</label>
+        ${zellKlasse(s) === "breit" ? `<textarea class="feld" data-feld="${i}" rows="2">${esc(v)}</textarea>` : `<input class="feld" data-feld="${i}" value="${esc(v)}" ${art}>`}
+        ${notiz ? `<div class="h-notiz">✎ ${esc(notiz)}</div>` : ""}</div>`;
+    }).join("")}</div>
+    <div class="handy-mehr"><button type="button" class="knopf" data-a="kommentar">Kommentar</button><button type="button" class="knopf" data-a="verlauf">Verlauf</button>
+      ${l.register.length > 1 ? '<button type="button" class="knopf" data-a="verschieben">Verschieben</button>' : ""}<button type="button" class="knopf gefahr" data-a="loeschen">Löschen</button></div>`;
+  let extra = null;
+  const werte = await dialog({ titel, html, breit: true,
+    beimOeffnen: (s) => {
+      $("#h-uvv", s)?.addEventListener("click", () => {
+        const f = $(`[data-feld="${spalteIdx(reg, "Letzte UVV")}"]`, s);
+        f.value = jetztMonat(); f.classList.add("geaendert"); toast("Letzte UVV auf " + f.value + " gesetzt – mit „Speichern“ übernehmen.");
+      });
+      $(".handy-mehr", s).onclick = (e) => {
+        const b = e.target.closest("button[data-a]"); if (!b) return;
+        extra = b.dataset.a; $("footer button", s).click();
+      };
+    },
+    knoepfe: [{ text: "Abbrechen", wert: null }, { text: "Speichern", art: "primaer", wert: (s) => {
+      const neu = {}; $$("[data-feld]", s).forEach((x) => { neu[x.dataset.feld] = x.value; }); return neu;
+    } }] });
+  if (extra === "kommentar") return notizBearbeiten(z, reg.spalten[0]);
+  if (extra === "verlauf") return geraetDetails(z);
+  if (extra === "verschieben") return geraetVerschieben(z);
+  if (extra === "loeschen") return geraetLoeschen(z);
+  if (!werte) return;
+  const aenderungen = Object.entries(werte).filter(([i, v]) => v.trim() !== eingabeText(reg.spalten[+i], z.werte[+i]).trim());
+  if (!aenderungen.length) return;
+  const snI = spalteIdx(reg, "Seriennummer");
+  if (aenderungen.some(([i]) => +i === snI) && wert(reg, z, "Seriennummer").v) {
+    if (!(await frage("Seriennummer ändern?", "Daran wird das Gerät beim Abgleich erkannt. Beim Kollegen wird das Gerät mit der neuen Seriennummer als neues Gerät angelegt.", "Ändern"))) return;
+  }
+  try {
+    for (const [i, text] of aenderungen) {
+      const j = await api(`/api/zelle?id=${l.id}`, { register: regIdx, zeile: z.id, spalte: +i, text });
+      Object.assign(z, j.zeile); Z.info = j.info;
+    }
+    l.syncOffen = true;
+    toast(aenderungen.length === 1 ? "Gespeichert." : `${aenderungen.length} Felder gespeichert.`, "gut");
+    statusZeile(); kartenZeichnen(); aktualisiereSeite();
+  } catch (e) { fehlerToast(e); kartenZeichnen(); }
+}
 
 function bearbeiten(td) {
   const l = Z.liste, reg = l.register[Z.reg];
@@ -752,8 +926,8 @@ async function geraetHinzufuegen() {
   const l = Z.liste, reg = l.register[Z.reg];
   const felder = reg.spalten.filter((s) => !istFormel(s));
   const html = `<p>Pflicht ist nur die Seriennummer – daran wird das Gerät beim Abgleich erkannt. Datumsfelder als MM/JJJJ eingeben.</p>
-    <div class="foto-zeile"><button type="button" class="knopf" id="g-foto">Foto vom Typenschild …</button><button type="button" class="knopf" id="g-text">Erkannten Text einfügen …</button><button type="button" class="knopf" id="g-report">Aus Truck-Report …</button><input type="file" id="g-foto-datei" accept="image/*" hidden><input type="file" id="g-report-datei" hidden>
-      <span id="g-foto-status" style="color:var(--leise);font-size:12.5px">Typ, Seriennummer usw. aus Foto, Lens-Text oder Truck-Report vorbelegen – bitte kurz prüfen.</span></div>
+    <div class="foto-zeile"><button type="button" class="knopf ${HANDY ? "primaer" : ""}" id="g-foto">${HANDY ? "Typenschild fotografieren" : "Foto vom Typenschild …"}</button><button type="button" class="knopf nur-pc" id="g-text">Erkannten Text einfügen …</button><button type="button" class="knopf nur-pc" id="g-report">Aus Truck-Report …</button><input type="file" id="g-foto-datei" accept="image/*" ${HANDY ? 'capture="environment"' : ""} hidden><input type="file" id="g-report-datei" hidden>
+      <span id="g-foto-status" style="color:var(--leise);font-size:12.5px">${HANDY ? "Typ und Seriennummer werden aus dem Foto erkannt – bitte kurz prüfen." : "Typ, Seriennummer usw. aus Foto, Lens-Text oder Truck-Report vorbelegen – bitte kurz prüfen."}</span></div>
     <div class="zeile2">${felder.map((s) => `<div ${zellKlasse(s) === "breit" ? 'style="grid-column:1/-1"' : ""}><label>${esc(s)}${gleich(s, "Seriennummer") ? " *" : ""}</label>
       ${zellKlasse(s) === "breit" ? `<textarea class="feld" data-s="${esc(s)}" rows="2"></textarea>` : `<input class="feld" data-s="${esc(s)}" ${istDatumSpalte(s) ? 'placeholder="MM/JJJJ"' : ""}>`}</div>`).join("")}</div>`;
   while (true) {
@@ -828,11 +1002,12 @@ function mehrMenue(anker) {
     { text: "Listen-Einstellungen (Titel, Abgleich) …", tun: listenEinstellungen },
     { text: l.online ? "Online-Freigaben …" : "Online freigeben (Abgleich ohne Outlook) …", tun: onlineFreigeben },
     ...(l.online ? [{ text: "Online-Abgleich beenden …", tun: onlineBeenden }] : []),
-    { text: "Per E-Mail weitergeben …", tun: listeWeitergeben },
+    ...(HANDY ? [] : [{ text: "Per E-Mail weitergeben …", tun: listeWeitergeben }]),
     { text: "Datei einlesen (empfangene Liste) …", tun: () => $("#datei-einlesen").click() },
     "-",
-    { text: "Als Excel-Datei speichern", tun: () => { location.href = `/api/export?id=${encodeURIComponent(l.id)}&token=${TOKEN}`; toast("Die Excel-Datei wird in „Downloads“ gespeichert."); } },
-    { text: "Drucken / als PDF speichern", tun: () => window.print() },
+    APP ? { text: "Als Excel-Datei teilen …", tun: () => { APP.teilen(location.origin + `/api/export?id=${encodeURIComponent(l.id)}&token=${TOKEN}`); toast("Excel-Datei wird erstellt …"); } }
+      : { text: "Als Excel-Datei speichern", tun: () => { location.href = `/api/export?id=${encodeURIComponent(l.id)}&token=${TOKEN}`; toast("Die Excel-Datei wird in „Downloads“ gespeichert."); } },
+    ...(HANDY ? [] : [{ text: "Drucken / als PDF speichern", tun: () => window.print() }]),
     "-",
     { text: "Sync-Protokoll", tun: protokollZeigen },
     { text: "Spalten bearbeiten …", tun: spaltenBearbeiten },
@@ -1418,22 +1593,25 @@ function einstellungenZeichnen(h) {
   const u = s.update || {};
   h.innerHTML = updateBand() + `<div class="kopf"><div class="kopf-zeile"><div><h1>Einstellungen</h1><div class="unterzeile"><span>Version ${esc(s.version)} · angemeldet als ${esc(s.benutzer)}</span></div></div></div><div style="height:14px"></div></div>
   <div class="inhalt">
-    <div class="karte"><h3>Truck-Reports</h3><p>Ordner, in dem die Truck-Reports liegen (mit Unterordnern). Pro Geräteliste werden die Reports über die Seriennummer zugeordnet.</p>
+    ${APP ? `<div class="karte"><h3>App</h3><p>Version ${esc(APP.version ? APP.version() : s.version)}. Neue Versionen lädt die App beim Start selbst und fragt vor der Installation.</p>
+      <button class="knopf" id="e-app-upd">Nach Updates suchen</button></div>` : ""}
+    <div class="karte nur-pc"><h3>Truck-Reports</h3><p>Ordner, in dem die Truck-Reports liegen (mit Unterordnern). Pro Geräteliste werden die Reports über die Seriennummer zugeordnet.</p>
       <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><span class="pfad">${esc(s.einstellungen.reportOrdner || "noch kein Ordner gewählt")}</span><button class="knopf" id="e-ro">Ordner auswählen</button></div></div>
     <div class="karte"><h3>Online-Abgleich</h3><p id="e-online">Wird geprüft …</p></div>
-    <div class="karte"><h3>Abgleich per Outlook</h3>
+    <div class="karte nur-pc"><h3>Abgleich per Outlook</h3>
       <label class="schalter"><input type="checkbox" id="e-auto" ${s.autoSync ? "checked" : ""}><span><b>Automatisch abgleichen</b><br><span style="color:var(--leise)">Beim Öffnen einer Liste werden neue Daten vom Kollegen übernommen, beim Schließen des Programms werden geänderte Listen gesendet – wie bei der Excel-Liste. Braucht das klassische Outlook.</span></span></label>
       <label class="schalter" style="margin-top:12px"><input type="checkbox" id="e-vorschau" ${s.vorschau ? "checked" : ""}><span><b>Änderungen vor dem Übernehmen anzeigen</b><br><span style="color:var(--leise)">Du siehst, was Kollegen geändert haben (bisher → neu), und kannst einzelne Änderungen ablehnen. Beim Schließen wird dann nur gesendet, nichts übernommen.</span></span></label></div>
-    <div class="karte"><h3>Updates</h3><p>${u.verfuegbar ? `Version ${esc(u.version)} ist verfügbar.` : u.fehler ? esc(u.fehler) : "Das Programm ist aktuell."}${u.geprueft ? ` Zuletzt geprüft: ${esc(u.geprueft)}.` : ""}</p>
+    <div class="karte nur-pc"><h3>Updates</h3><p>${u.verfuegbar ? `Version ${esc(u.version)} ist verfügbar.` : u.fehler ? esc(u.fehler) : "Das Programm ist aktuell."}${u.geprueft ? ` Zuletzt geprüft: ${esc(u.geprueft)}.` : ""}</p>
       <div style="display:flex;gap:8px;flex-wrap:wrap">${u.verfuegbar ? '<button class="knopf primaer" id="e-upd">Jetzt aktualisieren</button>' : ""}<button class="knopf" id="e-pruef">Nach Updates suchen</button></div>
       <label class="schalter" style="margin-top:12px"><input type="checkbox" id="e-test" ${s.einstellungen.testversionen ? "checked" : ""}><span>Testversionen erhalten <span style="color:var(--leise)">(nur zum Ausprobieren neuer Funktionen)</span></span></label></div>
     <div class="karte"><h3>Daten</h3><p>Die Listen werden für deinen Windows-Benutzer gespeichert. Sicherungen liegen im Unterordner „Sicherungen“.</p>
-      <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="knopf" id="e-daten">Datenordner öffnen</button><button class="knopf" id="e-ende">Programm beenden</button></div>
+      <div class="nur-pc" style="display:flex;gap:8px;flex-wrap:wrap"><button class="knopf" id="e-daten">Datenordner öffnen</button><button class="knopf" id="e-ende">Programm beenden</button></div>
       ${Z.geloescht.length ? `<h3 style="margin-top:16px">Gelöschte Listen</h3><table class="einfach"><tbody>${Z.geloescht.map((g, i) => `<tr><td>${esc(g.titel)}</td><td>${g.geraete} Geräte</td><td>${new Date(g.zeit).toLocaleString("de-DE")}</td><td style="text-align:right"><button class="knopf" data-g="${i}">Wiederherstellen</button></td></tr>`).join("")}</tbody></table>` : ""}
     </div>
   </div>`;
   updateBandVerbinden(h);
   $("#e-ro").onclick = () => reportOrdnerWaehlen(true);
+  $("#e-app-upd") && ($("#e-app-upd").onclick = () => APP.updatePruefen());
   $("#e-auto").onchange = async (e) => { try { await api("/api/einstellungen", { autoSync: e.target.checked }); await statusLaden(); } catch (er) { fehlerToast(er); } };
   $("#e-vorschau").onchange = async (e) => { try { await api("/api/einstellungen", { vorschau: e.target.checked }); await statusLaden(); } catch (er) { fehlerToast(er); } };
   $("#e-test").onchange = async (e) => { try { await api("/api/einstellungen", { testversionen: e.target.checked }); await api("/api/update?aktion=pruefen"); await statusLaden(); zeichnen(); } catch (er) { fehlerToast(er); } };

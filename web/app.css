@@ -310,3 +310,109 @@ table.vorschau td.neu { font-weight: 600; color: #1d6b3a; }
 .geraete.feste-breiten th { overflow: hidden; text-overflow: ellipsis; }
 .geraete.feste-breiten td { overflow: hidden; overflow-wrap: anywhere; }
 body.zieht-spalte, body.zieht-spalte * { cursor: col-resize !important; user-select: none !important; }
+
+/* ================= Handy (Android-App / schmales Fenster) ================= */
+.karte-geraet .k-warn { color: var(--rot); font-weight: 600; }
+.plakette.fehlt { background: var(--grau-flaeche); color: var(--leise); }
+.plakette.fehlt::before { display: none; }
+body.handy { font-size: 15px; -webkit-tap-highlight-color: transparent; }
+.handy #app { grid-template-columns: 1fr; height: 100dvh; }
+.handy #wasserzeichen { display: none; }
+.handy .nur-pc { display: none !important; }
+/* Startseite = Seitenleiste */
+.handy #haupt { display: none; }
+.handy.zeigt-haupt #haupt { display: flex; }
+.handy.zeigt-haupt #seite { display: none; }
+.handy:not(.zeigt-haupt) #seite { display: flex; min-height: 0; }
+.handy .marke { padding: 16px 18px 12px; }
+.handy #seite nav { padding: 2px 10px 6px; }
+.handy .nav { padding: 12px 12px; font-size: 15px; }
+.handy .seite-kopf { padding: 12px 18px 8px; font-size: 13px; }
+.handy .mini { padding: 5px 12px; font-size: 13.5px; }
+.handy #listen-suche { font-size: 15px; padding: 10px 12px; }
+.handy .liste-eintrag { padding: 12px 12px; border-bottom: 1px solid rgba(255,255,255,.06); border-radius: 0; }
+.handy .liste-eintrag .t { font-size: 15.5px; }
+.handy .liste-eintrag .u { font-size: 13px; margin-top: 2px; }
+.handy .seite-fuss { padding: 6px 10px calc(10px + env(safe-area-inset-bottom)); }
+.handy .leer-hinweis { font-size: 14px; line-height: 1.5; padding: 14px 12px; }
+/* Kopf */
+.handy .kopf { padding: 10px 12px 0; }
+.handy .kopf-zeile { gap: 6px; align-items: center; }
+.handy .kopf-zeile > div:not(.aktionen) { min-width: 0; flex: 1; }
+.handy .kopf h1 { font-size: 18.5px; line-height: 1.25; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.handy .kopf h1 button { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; display: block; }
+.handy .unterzeile { font-size: 12.5px; gap: 2px 10px; }
+.handy .zurueck { flex: none; width: 40px; height: 40px; margin-left: -6px; border: 0; background: none; border-radius: 50%; display: grid; place-items: center; cursor: pointer; color: var(--blau-tief); }
+.handy .zurueck svg { width: 28px; height: 28px; }
+.handy .zurueck:active { background: var(--papier); }
+.handy .kopf .aktionen { flex-wrap: nowrap; gap: 4px; margin-left: 0; }
+.handy .kopf .aktionen .knopf { font-size: 0; gap: 0; padding: 9px; border-radius: 50%; }
+.handy .kopf .aktionen .knopf svg { width: 21px; height: 21px; }
+.handy .kopf .aktionen .filter { font-size: 13px; }
+.handy .kopf .aktionen .filter button { padding: 5px 8px; }
+/* Gerät hinzufügen als runder Knopf unten rechts */
+.handy #b-geraet { display: none; }
+#handy-fab { display: none; }
+.handy.zeigt-liste #handy-fab:not([hidden]) { display: flex; align-items: center; justify-content: center; position: fixed; right: 18px; bottom: calc(22px + env(safe-area-inset-bottom)); z-index: 20; width: 60px; height: 60px; padding: 0; justify-content: center;
+  background: var(--rot-marke); border: 0; border-radius: 50%; cursor: pointer; box-shadow: 0 6px 18px rgba(200,16,46,.35); }
+#handy-fab svg { width: 30px; height: 30px; fill: #fff; }
+.handy .reiter { margin-top: 8px; scrollbar-width: none; }
+.handy .reiter::-webkit-scrollbar { display: none; }
+.handy .reiter button { padding: 9px 12px 10px; }
+.handy .reiter button[data-r="reports"] { display: none; }
+/* Werkzeug */
+.handy .werkzeug { padding: 10px 12px 6px; gap: 8px; }
+.handy .suche { width: 100%; font-size: 15px; padding: 10px 12px; }
+.handy .filter { overflow-x: auto; max-width: 100%; scrollbar-width: none; }
+.handy .filter button { padding: 7px 10px; white-space: nowrap; }
+.handy .legende { display: none; }
+.handy .sortieren { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--leise); width: 100%; }
+.handy .sortieren select { flex: 1; }
+/* Karten */
+.karten { display: flex; flex-direction: column; gap: 8px; padding: 4px 12px 8px; }
+.karte-geraet { display: block; width: 100%; text-align: left; background: #fff; border: 1px solid var(--linie); border-left: 5px solid #C9D7CF; border-radius: 10px; padding: 11px 13px 11px 12px; cursor: pointer; }
+.karte-geraet:active { background: #FAFAFB; }
+.karte-geraet.ueberfaellig { border-left-color: #D64541; }
+.karte-geraet.faellig { border-left-color: var(--gelb); }
+.karte-geraet.fehlt { border-left-color: #C3CAD2; }
+.karte-geraet.markiert { box-shadow: 0 0 0 3px rgba(200,16,46,.35); }
+.k-kopf { display: flex; align-items: center; gap: 8px; justify-content: space-between; }
+.k-nr { font-weight: 700; font-size: 16px; color: var(--blau-tief); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.k-typ { margin-top: 2px; color: var(--text); font-size: 14px; }
+.k-fakten { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 6px; font-size: 13px; color: var(--leise); }
+.k-fakten b { color: var(--text); font-weight: 600; }
+.k-fakten .fehlt b { color: var(--leise); font-weight: 400; font-style: italic; }
+.k-rest { font-size: 12.5px; color: var(--text); margin-top: 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.k-rest span { color: var(--leise); }
+.k-notiz { color: var(--rot-marke); }
+.leer-karten { color: var(--leise); text-align: center; padding: 30px 10px; }
+.handy .fuss-info { padding: 4px 14px 100px; font-size: 13px; color: var(--leise); }
+.handy .inhalt { padding: 14px 12px 40px; }
+.handy .inhalt .karten { padding: 0; }
+.handy .kacheln { grid-template-columns: 1fr; gap: 8px; }
+.handy .karte { padding: 14px; }
+/* Dialoge als Blatt von unten */
+.handy .schleier { padding: 0; place-items: end stretch; }
+.handy .dialog, .handy .dialog.breit { width: 100%; max-height: 94dvh; border-radius: 16px 16px 0 0; display: flex; flex-direction: column; }
+.handy .dialog header { padding: 16px 16px 2px; }
+.handy .dialog header h2 { font-size: 17px; }
+.handy .dialog .koerper { padding: 6px 16px 10px; overflow: auto; flex: 1; }
+.handy .dialog footer { padding: 10px 16px calc(14px + env(safe-area-inset-bottom)); border-top: 1px solid var(--linie); }
+.handy .dialog footer .knopf { flex: 1; justify-content: center; padding: 11px 12px; }
+.handy .dialog .zeile2 { grid-template-columns: 1fr; gap: 0; }
+.handy .dialog .feld { font-size: 16px; padding: 10px 12px; }
+.handy .dialog label { margin: 12px 0 4px; }
+.handy .dialog table.einfach { font-size: 13px; display: block; overflow-x: auto; }
+.handy-status { display: flex; align-items: center; gap: 10px; justify-content: space-between; flex-wrap: wrap; padding: 4px 0 2px; }
+.handy-status .plakette { font-size: 14px; padding: 4px 11px 4px 4px; }
+.handy-mehr { display: flex; gap: 8px; flex-wrap: wrap; margin: 18px 0 6px; padding-top: 14px; border-top: 1px solid var(--linie); }
+.handy-mehr .knopf { flex: 1; justify-content: center; }
+.h-notiz { font-size: 12.5px; color: var(--rot-marke); margin-top: 3px; }
+.feld.geaendert { border-color: var(--gruen); background: #F3FAF6; }
+.handy .foto-zeile .knopf.primaer { width: 100%; justify-content: center; padding: 12px; font-size: 15px; }
+.handy .menue { left: 8px !important; right: 8px; min-width: 0; }
+.handy .menue button { padding: 12px 12px; font-size: 15px; }
+.handy #toasts { left: 12px; right: 12px; bottom: calc(96px + env(safe-area-inset-bottom)); max-width: none; }
+.handy .band { padding: 10px 12px; flex-wrap: wrap; }
+.handy .kopf-zeile { flex-wrap: wrap; }
+.handy .kopf .aktionen:has(.filter) { width: 100%; padding: 6px 0 0 34px; }

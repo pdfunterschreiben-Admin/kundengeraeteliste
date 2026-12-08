@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -14,8 +15,8 @@ type testServer struct {
 	mu     sync.Mutex
 	listen map[string]*OnlineListe
 	daten  map[string]string
-	pubs   map[string]string
-	sk     map[string]map[string][2]string // lid -> mail -> {pub, k}
+	pubs   map[string][]string             // mail -> Schluessel aller Geraete (Rechner, Handy)
+	sk     map[string]map[string][2]string // lid -> "mail|pub" -> {pub, k}
 }
 
 func (ts *testServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -38,19 +39,28 @@ func (ts *testServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		return false
 	}
-	if p, _ := d["pub"].(string); p != "" {
-		ts.pubs[mail] = p
+	meinPub, _ := d["pub"].(string)
+	if meinPub != "" {
+		neu := true
+		for _, p := range ts.pubs[mail] {
+			if p == meinPub {
+				neu = false
+			}
+		}
+		if neu {
+			ts.pubs[mail] = append(ts.pubs[mail], meinPub)
+		}
 	}
 	e := ts.listen[lid]
 	mit := func(e *OnlineListe) map[string]any {
 		o := map[string]any{"lid": e.LID, "titel": e.Titel, "besitzer": e.Besitzer, "freigaben": e.Freigaben, "version": e.Version, "von": e.Von}
-		if k, ok := ts.sk[e.LID][mail]; ok && k[0] == ts.pubs[mail] {
+		if k, ok := ts.sk[e.LID][mail+"|"+meinPub]; ok {
 			o["meinSchluessel"] = k[1]
 		}
 		var bed []map[string]string
 		for _, m := range append([]string{e.Besitzer}, e.Freigaben...) {
-			if p := ts.pubs[m]; p != "" {
-				if k, ok := ts.sk[e.LID][m]; !ok || k[0] != p {
+			for _, p := range ts.pubs[m] {
+				if _, ok := ts.sk[e.LID][m+"|"+p]; !ok {
 					bed = append(bed, map[string]string{"mail": m, "pub": p})
 				}
 			}
@@ -65,7 +75,7 @@ func (ts *testServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		for m, v := range x {
 			vv := v.(map[string]any)
-			ts.sk[lid][m] = [2]string{vv["pub"].(string), vv["k"].(string)}
+			ts.sk[lid][m+"|"+vv["pub"].(string)] = [2]string{vv["pub"].(string), vv["k"].(string)}
 		}
 	}
 	switch d["aktion"] {
@@ -128,15 +138,19 @@ func (ts *testServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func TestOnlineAbgleich(t *testing.T) {
-	ts := &testServer{listen: map[string]*OnlineListe{}, daten: map[string]string{}, pubs: map[string]string{}, sk: map[string]map[string][2]string{}}
+	ts := &testServer{listen: map[string]*OnlineListe{}, daten: map[string]string{}, pubs: map[string][]string{}, sk: map[string]map[string][2]string{}}
 	schl := t.TempDir()
 	srv := httptest.NewServer(ts)
 	defer srv.Close()
 	t.Setenv("KGL_SERVER", srv.URL)
 
 	als := func(mail string) {
-		t.Setenv("KGL_ANMELDUNG", "id-"+mail+"|"+mail+"|"+mail)
-		t.Setenv("KGL_SCHLUESSEL", schl+"/"+mail+".json")
+		geraet := ""
+		if i := strings.Index(mail, "#"); i > 0 { // zweites Geraet desselben Nutzers, z. B. "mail#handy"
+			mail, geraet = mail[:i], mail[i+1:]
+		}
+		t.Setenv("KGL_ANMELDUNG", "id-"+mail+geraet+"|"+mail+"|"+mail)
+		t.Setenv("KGL_SCHLUESSEL", schl+"/"+mail+geraet+".json")
 		paarMu.Lock()
 		paar = nil
 		paarMu.Unlock()
@@ -297,6 +311,39 @@ func TestOnlineAbgleich(t *testing.T) {
 	kl := kSp.Alle()[0]
 	if anzahlGeraete(kl) != anzahlGeraete(ichSp.Holen("c1")) || kl.Titel != l.Titel || len(kl.Register[0].Spalten) != len(l.Register[0].Spalten) {
 		t.Errorf("neuer Kollege: %d Geräte, Titel %q", anzahlGeraete(kl), kl.Titel)
+	}
+	// Benjamins Handy (gleiche E-Mail, eigener Schluessel) bekommt die Liste, sobald der Rechner den Schluessel verpackt hat
+	hSp, _ := SpeicherOeffnen(t.TempDir())
+	h := NeueApp(hSp)
+	als("b.stockey@schlueter-gabelstapler.de#handy")
+	if m, _ := h.OnlineNeue(); len(m) != 0 {
+		t.Fatalf("Handy ohne Schlüssel schon verbunden: %v", m)
+	}
+	als("b.stockey@schlueter-gabelstapler.de")
+	if _, err := ich.OnlineAbgleich("c1"); err != nil {
+		t.Fatal(err)
+	}
+	als("b.stockey@schlueter-gabelstapler.de#handy")
+	if m, err := h.OnlineNeue(); err != nil || len(m) != 1 || anzahlGeraete(hSp.Alle()[0]) != anzahlGeraete(ichSp.Holen("c1")) {
+		t.Fatalf("Handy: %v %v", err, m)
+	}
+	// Aenderung am Handy kommt am Rechner an, und der Rechner kann weiter entschluesseln
+	hSp.mu.Lock()
+	hl := hSp.Alle()[0]
+	hz := hl.Register[0].Zeilen[0]
+	hz.Werte[hl.Register[0].Spalte(spStunden)] = Wert{T: "s", V: "5555h"}
+	hl.ZeitSetzen(hl.Register[0], hz, spStunden, Jetzt()+0.01)
+	hSp.Speichern(hl)
+	hSp.mu.Unlock()
+	if _, err := h.OnlineAbgleich(hl.ID); err != nil {
+		t.Fatal(err)
+	}
+	als("b.stockey@schlueter-gabelstapler.de")
+	if _, err := ich.OnlineAbgleich("c1"); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(fmt.Sprint(ichSp.Holen("c1").Register[0].Wert(ichSp.Holen("c1").Register[0].Zeilen[0], spStunden)), "5555") {
+		t.Error("Änderung vom Handy nicht am Rechner angekommen")
 	}
 	// fremder Kollege ohne Freigabe sieht nichts
 	als("x.fremd@schlueter-gabelstapler.de")

@@ -1,0 +1,63 @@
+plugins {
+    id 'com.android.application'
+}
+
+// Version kommt aus der Datei VERSION im Hauptordner (wie beim Windows-Programm)
+def versionText = file('../../VERSION').text.trim()
+def teile = versionText.replaceAll(/[-+].*$/, '').tokenize('.').collect { it as int }
+while (teile.size() < 3) teile << 0
+
+android {
+    namespace 'de.schlueter.kundengeraeteliste'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId 'de.schlueter.kundengeraeteliste'
+        minSdk 26
+        targetSdk 34
+        versionCode teile[0] * 10000 + teile[1] * 100 + teile[2]
+        versionName versionText
+        ndk { abiFilters 'arm64-v8a' }
+    }
+
+    signingConfigs {
+        app {
+            // Schlüssel zum Signieren: kommt im Build aus dem GitHub-Geheimnis KGL_KEYSTORE (nicht im Repository)
+            storeFile file(System.getenv('KGL_KEYSTORE_DATEI') ?: '../kgl-app.jks')
+            storePassword 'kundengeraeteliste'
+            keyAlias 'kgl'
+            keyPassword 'kundengeraeteliste'
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig signingConfigs.app
+        }
+        debug {
+            signingConfig signingConfigs.app
+        }
+    }
+
+    buildFeatures { buildConfig true }
+
+    // Das Programm (libkgl.so) muss als Datei auf dem Handy liegen, damit es gestartet werden kann
+    packaging { jniLibs { useLegacyPackaging true } }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    lint {
+        checkReleaseBuilds false
+        abortOnError false
+    }
+}
+
+dependencies {
+    implementation 'androidx.core:core:1.13.1'
+    // Texterkennung (Google ML Kit über Google-Play-Dienste: kleines APK, Modell lädt das Handy selbst)
+    implementation 'com.google.android.gms:play-services-mlkit-text-recognition:19.0.1'
+}

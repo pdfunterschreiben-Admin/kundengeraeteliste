@@ -2,3 +2,9 @@
 *.exe.neu
 *.exe.alt
 /kundengeraeteliste
+android/.gradle/
+android/build/
+android/app/build/
+android/app/src/main/jniLibs/
+android/local.properties
+android/*.jks
