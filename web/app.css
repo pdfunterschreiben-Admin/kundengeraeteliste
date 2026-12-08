@@ -300,3 +300,13 @@ table.vorschau td.neu { font-weight: 600; color: #1d6b3a; }
 #anmelde-seite .anmelde-links { display: flex; justify-content: space-between; margin-top: 8px; }
 #anmelde-seite .link { background: none; border: 0; color: var(--rot-marke, #c8102e); cursor: pointer; font-size: 13px; padding: 4px 0; }
 #anmelde-seite .anmelde-fehler { color: var(--rot-marke, #c8102e); min-height: 1.2em; font-size: 13px; margin-top: 6px; }
+
+/* Spaltenbreite ziehen */
+.geraete th { position: sticky; }
+.geraete th .greifer { position: absolute; top: 0; right: -4px; width: 9px; height: 100%; cursor: col-resize; z-index: 3; }
+.geraete th .greifer::after { content: ""; position: absolute; top: 25%; bottom: 25%; left: 4px; width: 1px; background: rgba(255,255,255,.25); }
+.geraete th:hover .greifer::after { background: rgba(255,255,255,.7); }
+.geraete.feste-breiten { table-layout: fixed; }
+.geraete.feste-breiten th { overflow: hidden; text-overflow: ellipsis; }
+.geraete.feste-breiten td { overflow: hidden; overflow-wrap: anywhere; }
+body.zieht-spalte, body.zieht-spalte * { cursor: col-resize !important; user-select: none !important; }

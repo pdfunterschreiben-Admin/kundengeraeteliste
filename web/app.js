@@ -459,6 +459,57 @@ function zelleHTML(reg, z, i) {
   return `<td class="${kl}" data-s="${i}"${notiz ? ` title="${esc(notiz)}"` : ""}><div class="z">${inhalt}</div></td>`;
 }
 
+// ----- Spaltenbreiten (je Register, nur auf diesem Rechner) -----
+function breitenKey(reg) { return reg.tabelle || reg.name; }
+function breitenVon(reg) { return ((Z.liste.breiten || {})[breitenKey(reg)]) || null; }
+function breitenAktiv(reg) { const b = breitenVon(reg); return !!(b && Object.keys(b).length); }
+function breiteVon(reg, s) { const b = breitenVon(reg) || {}; return b[s] || 120; }
+function breitenSumme(reg) { return reg.spalten.reduce((n, s) => n + breiteVon(reg, s), 36); }
+
+function breitenZiehen(b, l, reg) {
+  const thead = $("thead", b), tabelle = $("table.geraete", b);
+  thead.addEventListener("dblclick", async (e) => {
+    if (!e.target.closest(".greifer")) return;
+    e.stopPropagation();
+    l.breiten = l.breiten || {}; delete l.breiten[breitenKey(reg)];
+    tabelleZeichnen();
+    try { await api(`/api/breiten?id=${l.id}`, { register: Z.reg, breiten: {} }); toast("Spaltenbreiten wieder automatisch."); } catch (er) { fehlerToast(er); }
+  });
+  thead.addEventListener("mousedown", (e) => {
+    const g = e.target.closest(".greifer"); if (!g || e.button !== 0) return;
+    e.preventDefault(); e.stopPropagation();
+    const i = +g.dataset.g;
+    // beim ersten Ziehen alle aktuellen Breiten festhalten, damit die anderen Spalten stehen bleiben
+    const ths = [...$$("th[data-i]", thead)];
+    const breiten = {};
+    reg.spalten.forEach((s, k) => { breiten[s] = (breitenVon(reg) || {})[s] || Math.round(ths[k].getBoundingClientRect().width); });
+    if (!tabelle.classList.contains("feste-breiten")) {
+      tabelle.classList.add("feste-breiten");
+      const cg = document.createElement("colgroup");
+      cg.innerHTML = reg.spalten.map((s) => `<col style="width:${breiten[s]}px">`).join("") + `<col style="width:36px">`;
+      tabelle.prepend(cg);
+    }
+    const cols = $$("colgroup col", tabelle);
+    const start = e.clientX, alt = breiten[reg.spalten[i]];
+    const summe = () => Object.values(breiten).reduce((a, x) => a + x, 36);
+    tabelle.style.width = summe() + "px";
+    document.body.classList.add("zieht-spalte");
+    const bewegen = (m) => {
+      breiten[reg.spalten[i]] = Math.max(40, Math.min(1000, Math.round(alt + m.clientX - start)));
+      cols[i].style.width = breiten[reg.spalten[i]] + "px";
+      tabelle.style.width = summe() + "px";
+    };
+    const los = async () => {
+      document.removeEventListener("mousemove", bewegen); document.removeEventListener("mouseup", los);
+      document.body.classList.remove("zieht-spalte");
+      Z.gezogen = true; setTimeout(() => { Z.gezogen = false; }, 300);
+      l.breiten = l.breiten || {}; l.breiten[breitenKey(reg)] = breiten;
+      try { await api(`/api/breiten?id=${l.id}`, { register: Z.reg, breiten }); } catch (er) { fehlerToast(er); }
+    };
+    document.addEventListener("mousemove", bewegen); document.addEventListener("mouseup", los);
+  });
+}
+
 function tabelleZeichnen() {
   const l = Z.liste, reg = l.register[Z.reg];
   const alle = reg.zeilen;
@@ -484,8 +535,9 @@ function tabelleZeichnen() {
     <div class="legende"><span><i style="background:var(--rot-flaeche)"></i>überfällig</span><span><i style="background:var(--orange-flaeche)"></i>in 30 Tagen</span><span><i style="background:var(--grau-flaeche)"></i>fehlt noch</span></div>
   </div>
   <div class="nur-druck" style="margin:0 0 4px">${esc(reg.name)} · Stand ${new Date().toLocaleDateString("de-DE")}</div>
-  <div class="tabelle-rahmen"><table class="geraete"><thead><tr>
-    ${reg.spalten.map((s, i) => `<th data-i="${i}" title="Sortieren">${esc(s)}${Z.sort && Z.sort.i === i ? `<span class="pfeil">${Z.sort.ab ? "▼" : "▲"}</span>` : ""}</th>`).join("")}<th style="width:36px"></th>
+  <div class="tabelle-rahmen"><table class="geraete${breitenAktiv(reg) ? " feste-breiten" : ""}" ${breitenAktiv(reg) ? `style="width:${breitenSumme(reg)}px"` : ""}>
+  ${breitenAktiv(reg) ? `<colgroup>${reg.spalten.map((s) => `<col style="width:${breiteVon(reg, s)}px">`).join("")}<col style="width:36px"></colgroup>` : ""}<thead><tr>
+    ${reg.spalten.map((s, i) => `<th data-i="${i}" title="Sortieren – Breite am rechten Rand ziehen (Doppelklick: automatisch)">${esc(s)}${Z.sort && Z.sort.i === i ? `<span class="pfeil">${Z.sort.ab ? "▼" : "▲"}</span>` : ""}<span class="greifer" data-g="${i}"></span></th>`).join("")}<th style="width:36px"></th>
   </tr></thead><tbody>
     ${zeilen.map((z) => `<tr data-z="${z.id}">${reg.spalten.map((_, i) => zelleHTML(reg, z, i)).join("")}<td class="menu"><button aria-label="Aktionen für dieses Gerät" title="Aktionen">⋯</button></td></tr>`).join("")
       || `<tr class="leer-zeile"><td colspan="${reg.spalten.length + 1}">${alle.length ? "Keine Geräte für diese Auswahl." : "Noch keine Geräte in diesem Register. Lege das erste über „Gerät hinzufügen“ an."}</td></tr>`}
@@ -498,7 +550,10 @@ function tabelleZeichnen() {
   $("#filter").onclick = (e) => { const x = e.target.closest("button"); if (x) { Z.filter = x.dataset.f; tabelleZeichnen(); } };
   const s = $("#suche");
   s.oninput = () => { Z.suche = s.value; const pos = s.selectionStart; tabelleZeichnen(); const n = $("#suche"); n.focus(); n.setSelectionRange(pos, pos); };
+  breitenZiehen(b, l, reg);
   $("thead", b).onclick = (e) => {
+    if (Z.gezogen) { Z.gezogen = false; return; }
+    if (e.target.closest(".greifer")) return;
     const th = e.target.closest("th[data-i]"); if (!th) return;
     const i = +th.dataset.i;
     Z.sort = Z.sort && Z.sort.i === i ? (Z.sort.ab ? null : { i, ab: true }) : { i, ab: false };

@@ -134,6 +134,7 @@ func (a *App) Handler() http.Handler {
 	api("/api/uebernehmen", a.apiUebernehmen)
 	api("/api/protokoll", a.apiProtokoll)
 	api("/api/verlauf", a.apiVerlauf)
+	api("/api/breiten", a.apiBreiten)
 	api("/api/spalten", a.apiSpalten)
 	api("/api/fremdimport", a.apiFremdImport)
 	api("/api/online", a.apiOnline)
@@ -1727,4 +1728,40 @@ func (a *App) apiSpalten(r *http.Request) (interface{}, error) {
 		return nil, err
 	}
 	return map[string]interface{}{"ok": true, "info": info(l)}, nil
+}
+
+// Spaltenbreiten eines Registers speichern (leer = automatisch)
+func (a *App) apiBreiten(r *http.Request) (interface{}, error) {
+	var in struct {
+		Register int            `json:"register"`
+		Breiten  map[string]int `json:"breiten"`
+	}
+	if err := lesen(r, &in); err != nil {
+		return nil, err
+	}
+	a.sp.mu.Lock()
+	defer a.sp.mu.Unlock()
+	l, err := a.liste(r)
+	if err != nil {
+		return nil, err
+	}
+	reg, err := a.register(l, in.Register)
+	if err != nil {
+		return nil, err
+	}
+	if l.Breiten == nil {
+		l.Breiten = map[string]map[string]int{}
+	}
+	if len(in.Breiten) == 0 {
+		delete(l.Breiten, reg.BreitenSchluessel())
+	} else {
+		b := map[string]int{}
+		for k, v := range in.Breiten {
+			if reg.Spalte(k) >= 0 && v >= 30 && v <= 1200 {
+				b[k] = v
+			}
+		}
+		l.Breiten[reg.BreitenSchluessel()] = b
+	}
+	return map[string]bool{"ok": true}, a.sp.Speichern(l)
 }

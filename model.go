@@ -72,30 +72,31 @@ func (l *Liste) Lokal(r *Register, z *Zeile, spalte, alt, neu string) {
 }
 
 type Liste struct {
-	ID            string             `json:"id"`
-	Titel         string             `json:"titel"`
-	Untertitel    string             `json:"untertitel,omitempty"`
-	Empfaenger    string             `json:"empfaenger,omitempty"`
-	Betreff       string             `json:"betreff,omitempty"` // leer = aus Titel
-	Register      []*Register        `json:"register"`
-	Zeit          map[string]float64 `json:"zeit"` // Zeitstempel je Feld (wie Blatt SyncDaten)
-	Protokoll     []ProtokollEintrag `json:"protokoll,omitempty"`
-	LetzterImport float64            `json:"letzterImport,omitempty"`
-	SyncOffen     bool               `json:"syncOffen,omitempty"`
-	ListenID      string             `json:"listenId,omitempty"`
-	Herkunft      string             `json:"herkunft,omitempty"`
-	Quelle        string             `json:"quelle,omitempty"`        // importierte Datei
-	ReportOrdner  string             `json:"reportOrdner,omitempty"` // eigener Truck-Report-Ordner (leer = allgemeiner)
-	Geaendert     string             `json:"geaendert,omitempty"`
-	Angelegt      string             `json:"angelegt,omitempty"`
-	Geloescht     map[string]float64 `json:"geloescht,omitempty"` // geloeschte Geraete (Praefix+Schluessel -> Zeit), fuer den Online-Abgleich
-	Online        bool               `json:"online,omitempty"`        // wird ueber den Server abgeglichen
-	OnlineVersion int                `json:"onlineVersion,omitempty"` // Stand auf dem Server beim letzten Abgleich
-	OnlineHash    string             `json:"onlineHash,omitempty"`    // Pruefsumme des zuletzt abgeglichenen Inhalts
-	OnlineStand   string             `json:"onlineStand,omitempty"`   // Zeitpunkt des letzten erfolgreichen Abgleichs
-	OnlineFehler  string             `json:"onlineFehler,omitempty"`
-	OnlineInfo    *OnlineListe       `json:"onlineInfo,omitempty"`    // Besitzer und Freigaben laut Server
-	OnlineKey     string             `json:"onlineKey,omitempty"`     // Listen-Schluessel (base64) fuer die Verschluesselung auf dem Server
+	ID            string                    `json:"id"`
+	Titel         string                    `json:"titel"`
+	Untertitel    string                    `json:"untertitel,omitempty"`
+	Empfaenger    string                    `json:"empfaenger,omitempty"`
+	Betreff       string                    `json:"betreff,omitempty"` // leer = aus Titel
+	Register      []*Register               `json:"register"`
+	Zeit          map[string]float64        `json:"zeit"` // Zeitstempel je Feld (wie Blatt SyncDaten)
+	Protokoll     []ProtokollEintrag        `json:"protokoll,omitempty"`
+	LetzterImport float64                   `json:"letzterImport,omitempty"`
+	SyncOffen     bool                      `json:"syncOffen,omitempty"`
+	ListenID      string                    `json:"listenId,omitempty"`
+	Herkunft      string                    `json:"herkunft,omitempty"`
+	Quelle        string                    `json:"quelle,omitempty"`       // importierte Datei
+	ReportOrdner  string                    `json:"reportOrdner,omitempty"` // eigener Truck-Report-Ordner (leer = allgemeiner)
+	Geaendert     string                    `json:"geaendert,omitempty"`
+	Angelegt      string                    `json:"angelegt,omitempty"`
+	Breiten       map[string]map[string]int `json:"breiten,omitempty"`       // Spaltenbreiten in Pixel je Register (nur auf diesem Rechner)
+	Geloescht     map[string]float64        `json:"geloescht,omitempty"`     // geloeschte Geraete (Praefix+Schluessel -> Zeit), fuer den Online-Abgleich
+	Online        bool                      `json:"online,omitempty"`        // wird ueber den Server abgeglichen
+	OnlineVersion int                       `json:"onlineVersion,omitempty"` // Stand auf dem Server beim letzten Abgleich
+	OnlineHash    string                    `json:"onlineHash,omitempty"`    // Pruefsumme des zuletzt abgeglichenen Inhalts
+	OnlineStand   string                    `json:"onlineStand,omitempty"`   // Zeitpunkt des letzten erfolgreichen Abgleichs
+	OnlineFehler  string                    `json:"onlineFehler,omitempty"`
+	OnlineInfo    *OnlineListe              `json:"onlineInfo,omitempty"` // Besitzer und Freigaben laut Server
+	OnlineKey     string                    `json:"onlineKey,omitempty"`  // Listen-Schluessel (base64) fuer die Verschluesselung auf dem Server
 }
 
 // GeraetGeloescht merkt sich das Loeschen eines Geraets, damit es beim Online-Abgleich nicht zurueckkommt.
@@ -410,4 +411,11 @@ func (l *Liste) DateiName() string {
 
 func NeueID() string {
 	return time.Now().Format("20060102150405") + "-" + strconv.FormatInt(time.Now().UnixNano()%1000000007, 36)
+}
+
+func (r *Register) BreitenSchluessel() string {
+	if r.Tabelle != "" {
+		return r.Tabelle
+	}
+	return r.Name
 }

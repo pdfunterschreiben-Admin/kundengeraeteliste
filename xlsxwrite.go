@@ -51,18 +51,18 @@ func (s *sstBau) id(t string) int {
 
 // Stil-Nummern in styles.xml (cellXfs)
 const (
-	stStandard = 0
-	stTitel    = 1
-	stUnter    = 2
-	stKopf     = 3
-	stText     = 4 // Textformat @ (Nummer)
-	stMonat    = 5 // MM/JJJJ
-	stStunden  = 6 // #.##0
-	stFett     = 7
-	stFettR    = 8
+	stStandard  = 0
+	stTitel     = 1
+	stUnter     = 2
+	stKopf      = 3
+	stText      = 4 // Textformat @ (Nummer)
+	stMonat     = 5 // MM/JJJJ
+	stStunden   = 6 // #.##0
+	stFett      = 7
+	stFettR     = 8
 	stDatumZeit = 9
-	stDatum    = 10
-	stWrap     = 11
+	stDatum     = 10
+	stWrap      = 11
 )
 
 const stylesXML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -223,7 +223,11 @@ func ListeAlsXlsx(l *Liste, mitSync bool) ([]byte, error) {
 		fmt.Fprintf(&b, `<sheetViews><sheetView workbookViewId="0"%s><pane ySplit="4" topLeftCell="A5" activePane="bottomLeft" state="frozen"/><selection pane="bottomLeft" activeCell="A5" sqref="A5"/></sheetView></sheetViews>`, sel)
 		b.WriteString(`<sheetFormatPr defaultRowHeight="15"/><cols>`)
 		for i, s := range r.Spalten {
-			fmt.Fprintf(&b, `<col min="%d" max="%d" width="%.2f" customWidth="1"/>`, i+1, i+1, spaltenBreite(s))
+			w := spaltenBreite(s)
+			if px := l.Breiten[r.BreitenSchluessel()][s]; px >= 30 {
+				w = float64(px) / 7.0
+			}
+			fmt.Fprintf(&b, `<col min="%d" max="%d" width="%.2f" customWidth="1"/>`, i+1, i+1, w)
 		}
 		b.WriteString(`</cols><sheetData>`)
 		// Zeile 1-3
