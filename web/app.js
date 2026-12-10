@@ -636,6 +636,30 @@ function tabelleZeichnen() {
   }
 }
 
+// ----- QR-Code für die Handy-App -----
+async function handyAppZeigen() {
+  let j;
+  try { j = await api("/api/handyapp"); } catch (e) { return fehlerToast(e); }
+  await dialog({ titel: "Handy-App herunterladen", html: `
+    <div class="qr-app">
+      <div class="qr-bild">${j.svg}</div>
+      <div><ol>
+        <li>QR-Code mit der Handy-Kamera scannen und den Link öffnen.</li>
+        <li>Die Datei <b>Kundengeraeteliste.apk</b> herunterladen und öffnen. Android fragt einmal, ob der Browser Apps installieren darf – erlauben.</li>
+        <li>App starten und mit Name, E-Mail und Code anmelden.</li>
+      </ol>
+      <p class="qr-hinweis">Auf dem Handy erscheinen alle Listen, die online freigegeben sind. Updates holt sich die App danach selbst. Nur für Android.</p></div>
+    </div>
+    <div class="qr-link"><input class="feld" readonly value="${esc(j.link)}"><button type="button" class="knopf" id="qr-kopieren">Link kopieren</button></div>`,
+    beimOeffnen: (s) => {
+      $("#qr-kopieren", s).onclick = async () => {
+        try { await navigator.clipboard.writeText(j.link); toast("Link kopiert.", "gut"); }
+        catch { $(".qr-link input", s).select(); document.execCommand("copy"); toast("Link kopiert.", "gut"); }
+      };
+    },
+    knoepfe: [{ text: "Schließen", art: "primaer", wert: true }] });
+}
+
 function zeileFinden(reg, id) { return reg.zeilen.find((z) => z.id === id); }
 
 // ----- Handy: Geräte als Karten -----
@@ -1595,6 +1619,8 @@ function einstellungenZeichnen(h) {
   <div class="inhalt">
     ${APP ? `<div class="karte"><h3>App</h3><p>Version ${esc(APP.version ? APP.version() : s.version)}. Neue Versionen lädt die App beim Start selbst und fragt vor der Installation.</p>
       <button class="knopf" id="e-app-upd">Nach Updates suchen</button></div>` : ""}
+    <div class="karte nur-pc"><h3>Handy-App</h3><p>Die Kundengeräteliste gibt es auch für Android-Handys – mit denselben Online-Listen, Bearbeiten und Typenschild-Foto.</p>
+      <button class="knopf" id="e-handyapp">QR-Code zum Herunterladen anzeigen</button></div>
     <div class="karte nur-pc"><h3>Truck-Reports</h3><p>Ordner, in dem die Truck-Reports liegen (mit Unterordnern). Pro Geräteliste werden die Reports über die Seriennummer zugeordnet.</p>
       <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><span class="pfad">${esc(s.einstellungen.reportOrdner || "noch kein Ordner gewählt")}</span><button class="knopf" id="e-ro">Ordner auswählen</button></div></div>
     <div class="karte"><h3>Online-Abgleich</h3><p id="e-online">Wird geprüft …</p></div>
@@ -1611,6 +1637,7 @@ function einstellungenZeichnen(h) {
   </div>`;
   updateBandVerbinden(h);
   $("#e-ro").onclick = () => reportOrdnerWaehlen(true);
+  $("#e-handyapp").onclick = handyAppZeigen;
   $("#e-app-upd") && ($("#e-app-upd").onclick = () => APP.updatePruefen());
   $("#e-auto").onchange = async (e) => { try { await api("/api/einstellungen", { autoSync: e.target.checked }); await statusLaden(); } catch (er) { fehlerToast(er); } };
   $("#e-vorschau").onchange = async (e) => { try { await api("/api/einstellungen", { vorschau: e.target.checked }); await statusLaden(); } catch (er) { fehlerToast(er); } };
@@ -1717,6 +1744,7 @@ $("#listen").addEventListener("click", (e) => { const b = e.target.closest(".lis
 $("#listen-suche").addEventListener("input", seitenleiste);
 $("#btn-neu").onclick = neueListe;
 $("#btn-import").onclick = importWahl;
+$("#btn-handyapp").onclick = handyAppZeigen;
 $("#datei-import").onchange = (e) => { const f = [...e.target.files]; e.target.value = ""; if (f.length) importieren(f); };
 $("#datei-einlesen").onchange = (e) => { const f = e.target.files[0]; e.target.value = ""; if (f) einlesen(f); };
 $$(".nav[data-ansicht]").forEach((b) => (b.onclick = () => { Z.ansicht = b.dataset.ansicht; if (Z.ansicht !== "liste") Z.liste = null; seitenleiste(); zeichnen(); }));

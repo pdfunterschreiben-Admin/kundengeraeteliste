@@ -134,6 +134,7 @@ func (a *App) Handler() http.Handler {
 	api("/api/uebernehmen", a.apiUebernehmen)
 	api("/api/protokoll", a.apiProtokoll)
 	api("/api/verlauf", a.apiVerlauf)
+	api("/api/handyapp", a.apiHandyApp)
 	api("/api/breiten", a.apiBreiten)
 	api("/api/spalten", a.apiSpalten)
 	api("/api/fremdimport", a.apiFremdImport)
@@ -1764,4 +1765,13 @@ func (a *App) apiBreiten(r *http.Request) (interface{}, error) {
 		l.Breiten[reg.BreitenSchluessel()] = b
 	}
 	return map[string]bool{"ok": true}, a.sp.Speichern(l)
+}
+
+// QR-Code zum Herunterladen der Handy-App
+func (a *App) apiHandyApp(r *http.Request) (interface{}, error) {
+	svg, err := QRSVG(AppLink)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]string{"link": AppLink, "svg": svg}, nil
 }
