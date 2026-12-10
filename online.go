@@ -121,7 +121,7 @@ func onlineAnfrage(aktion string, daten map[string]any) (*onlineAntwort, error) 
 		if versuch > 0 {
 			time.Sleep(time.Duration(versuch*2) * time.Second)
 		}
-		resp, err = onlineClient.Post(u, "application/json", bytes.NewReader(b))
+		resp, err = onlineClient.Post(u, "text/plain;charset=utf-8", bytes.NewReader(b))
 		if err == nil && resp.StatusCode == 200 {
 			break
 		}

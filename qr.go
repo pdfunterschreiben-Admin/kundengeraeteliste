@@ -438,3 +438,6 @@ func strafpunkte(m [][]bool) int {
 
 // Download-Link der Handy-App (immer das neueste Release)
 const AppLink = "https://github.com/pdfunterschreiben-Admin/kundengeraeteliste/releases/latest/download/Kundengeraeteliste.apk"
+
+// Web-Version für iPhone/iPad (GitHub Pages)
+const WebLink = "https://pdfunterschreiben-admin.github.io/kundengeraeteliste/"

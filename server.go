@@ -1767,11 +1767,15 @@ func (a *App) apiBreiten(r *http.Request) (interface{}, error) {
 	return map[string]bool{"ok": true}, a.sp.Speichern(l)
 }
 
-// QR-Code zum Herunterladen der Handy-App
+// QR-Codes für die Handy-App (Android) und die Web-Version (iPhone)
 func (a *App) apiHandyApp(r *http.Request) (interface{}, error) {
 	svg, err := QRSVG(AppLink)
 	if err != nil {
 		return nil, err
 	}
-	return map[string]string{"link": AppLink, "svg": svg}, nil
+	web, err := QRSVG(WebLink)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]string{"link": AppLink, "svg": svg, "webLink": WebLink, "webSvg": web}, nil
 }

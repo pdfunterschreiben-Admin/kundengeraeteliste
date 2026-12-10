@@ -70,7 +70,7 @@ func serverAnfrage(daten map[string]any) (map[string]any, error) {
 	}
 	daten["version"] = Version
 	b, _ := json.Marshal(daten)
-	resp, err := onlineClient.Post(u, "application/json", strings.NewReader(string(b)))
+	resp, err := onlineClient.Post(u, "text/plain;charset=utf-8", strings.NewReader(string(b)))
 	if err != nil {
 		return nil, errors.New("Keine Verbindung zum Server. Bitte Internetverbindung prüfen (ggf. Firewall/Virenscanner für die Kundengeräteliste freigeben).")
 	}

@@ -103,3 +103,29 @@ jobs:
           fi
         env:
           GH_TOKEN: ${{ github.token }}
+
+  # Web-Version (iPhone/iPad): Programm als WebAssembly, veröffentlicht über GitHub Pages (Zweig gh-pages)
+  web:
+    runs-on: ubuntu-latest
+    needs: build
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+      - name: Web-Version bauen
+        run: webapp/bauen.sh "$(tr -d ' \r\n' < VERSION)"
+      - name: Veröffentlichen
+        run: |
+          if [ "${{ needs.build.outputs.neu }}" != "true" ] && git ls-remote --exit-code origin gh-pages >/dev/null 2>&1; then
+            echo "Keine neue Version – Web-Version bleibt unverändert."; exit 0
+          fi
+          cd _site
+          git init -q -b gh-pages
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add -A
+          git commit -q -m "Web-Version $(tr -d ' \r\n' < ../VERSION)"
+          git push -f "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" gh-pages
+        env:
+          GH_TOKEN: ${{ github.token }}

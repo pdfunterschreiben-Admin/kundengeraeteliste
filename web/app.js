@@ -7,6 +7,7 @@ history.replaceState(null, "", location.pathname);
 
 // Handy: Android-App (oder schmales Fenster)
 const APP = window.KGLAndroid || null;
+const WEB = !!window.KGL_WEB; // Web-Version (iPhone) – Programm läuft im Browser
 const HANDY = !!APP || matchMedia("(max-width: 720px)").matches;
 document.body.classList.toggle("handy", HANDY);
 
@@ -636,25 +637,43 @@ function tabelleZeichnen() {
   }
 }
 
-// ----- QR-Code für die Handy-App -----
+// ----- QR-Codes für die Handy-App (Android) und die Web-Version (iPhone) -----
 async function handyAppZeigen() {
   let j;
   try { j = await api("/api/handyapp"); } catch (e) { return fehlerToast(e); }
-  await dialog({ titel: "Handy-App herunterladen", html: `
-    <div class="qr-app">
-      <div class="qr-bild">${j.svg}</div>
-      <div><ol>
-        <li>QR-Code mit der Handy-Kamera scannen und den Link öffnen.</li>
+  const seiten = {
+    android: { svg: j.svg, link: j.link, schritte: `<li>QR-Code mit der Handy-Kamera scannen und den Link öffnen.</li>
         <li>Die Datei <b>Kundengeraeteliste.apk</b> herunterladen und öffnen. Android fragt einmal, ob der Browser Apps installieren darf – erlauben.</li>
-        <li>App starten und mit Name, E-Mail und Code anmelden.</li>
-      </ol>
-      <p class="qr-hinweis">Auf dem Handy erscheinen alle Listen, die online freigegeben sind. Updates holt sich die App danach selbst. Nur für Android.</p></div>
+        <li>App starten und mit Name, E-Mail und Code anmelden.</li>`,
+      hinweis: "Mit Typenschild-Foto und Texterkennung. Updates holt sich die App selbst." },
+    iphone: { svg: j.webSvg, link: j.webLink, schritte: `<li>QR-Code mit der iPhone-Kamera scannen und in <b>Safari</b> öffnen.</li>
+        <li>Unten auf <b>Teilen</b> (Quadrat mit Pfeil) → <b>Zum Home-Bildschirm</b> tippen. Danach immer über das neue Symbol starten.</li>
+        <li>Mit Name, E-Mail und Code anmelden.</li>`,
+      hinweis: "Läuft im Browser, auch auf dem iPad. Typenschild per iPhone-Texterkennung („Text kopieren“) einfügen. Updates kommen von selbst." },
+  };
+  const inhalt = (k) => `<div class="qr-app">
+      <div class="qr-bild">${seiten[k].svg}</div>
+      <div><ol>${seiten[k].schritte}</ol>
+      <p class="qr-hinweis">${seiten[k].hinweis} Auf dem Handy erscheinen alle Listen, die online freigegeben sind.</p></div>
     </div>
-    <div class="qr-link"><input class="feld" readonly value="${esc(j.link)}"><button type="button" class="knopf" id="qr-kopieren">Link kopieren</button></div>`,
+    <div class="qr-link"><input class="feld" readonly value="${esc(seiten[k].link)}"><button type="button" class="knopf" id="qr-kopieren">Link kopieren</button></div>`;
+  await dialog({ titel: "Kundengeräteliste aufs Handy", breit: true, html: `
+    <div class="filter qr-wahl"><button type="button" data-k="android" class="aktiv">Android</button><button type="button" data-k="iphone">iPhone / iPad</button></div>
+    <div id="qr-inhalt">${inhalt("android")}</div>`,
     beimOeffnen: (s) => {
-      $("#qr-kopieren", s).onclick = async () => {
-        try { await navigator.clipboard.writeText(j.link); toast("Link kopiert.", "gut"); }
-        catch { $(".qr-link input", s).select(); document.execCommand("copy"); toast("Link kopiert.", "gut"); }
+      let k = "android";
+      const verbinden = () => {
+        $("#qr-kopieren", s).onclick = async () => {
+          try { await navigator.clipboard.writeText(seiten[k].link); toast("Link kopiert.", "gut"); }
+          catch { $(".qr-link input", s).select(); document.execCommand("copy"); toast("Link kopiert.", "gut"); }
+        };
+      };
+      verbinden();
+      $(".qr-wahl", s).onclick = (e) => {
+        const b = e.target.closest("button[data-k]"); if (!b) return;
+        k = b.dataset.k;
+        $$(".qr-wahl button", s).forEach((x) => x.classList.toggle("aktiv", x === b));
+        $("#qr-inhalt", s).innerHTML = inhalt(k); verbinden();
       };
     },
     knoepfe: [{ text: "Schließen", art: "primaer", wert: true }] });
@@ -950,8 +969,8 @@ async function geraetHinzufuegen() {
   const l = Z.liste, reg = l.register[Z.reg];
   const felder = reg.spalten.filter((s) => !istFormel(s));
   const html = `<p>Pflicht ist nur die Seriennummer – daran wird das Gerät beim Abgleich erkannt. Datumsfelder als MM/JJJJ eingeben.</p>
-    <div class="foto-zeile"><button type="button" class="knopf ${HANDY ? "primaer" : ""}" id="g-foto">${HANDY ? "Typenschild fotografieren" : "Foto vom Typenschild …"}</button><button type="button" class="knopf nur-pc" id="g-text">Erkannten Text einfügen …</button><button type="button" class="knopf nur-pc" id="g-report">Aus Truck-Report …</button><input type="file" id="g-foto-datei" accept="image/*" ${HANDY ? 'capture="environment"' : ""} hidden><input type="file" id="g-report-datei" hidden>
-      <span id="g-foto-status" style="color:var(--leise);font-size:12.5px">${HANDY ? "Typ und Seriennummer werden aus dem Foto erkannt – bitte kurz prüfen." : "Typ, Seriennummer usw. aus Foto, Lens-Text oder Truck-Report vorbelegen – bitte kurz prüfen."}</span></div>
+    <div class="foto-zeile"><button type="button" class="knopf ${HANDY ? "primaer" : ""}" id="g-foto" ${WEB ? "hidden" : ""}>${HANDY ? "Typenschild fotografieren" : "Foto vom Typenschild …"}</button><button type="button" class="knopf ${WEB ? "primaer" : "nur-pc"}" id="g-text">${WEB ? "Text vom Typenschild einfügen" : "Erkannten Text einfügen …"}</button><button type="button" class="knopf nur-pc" id="g-report">Aus Truck-Report …</button><input type="file" id="g-foto-datei" accept="image/*" ${HANDY ? 'capture="environment"' : ""} hidden><input type="file" id="g-report-datei" hidden>
+      <span id="g-foto-status" style="color:var(--leise);font-size:12.5px">${WEB ? "iPhone: Kamera auf das Typenschild halten, unten rechts das Text-Symbol antippen, „Alle kopieren“ – dann hier einfügen." : HANDY ? "Typ und Seriennummer werden aus dem Foto erkannt – bitte kurz prüfen." : "Typ, Seriennummer usw. aus Foto, Lens-Text oder Truck-Report vorbelegen – bitte kurz prüfen."}</span></div>
     <div class="zeile2">${felder.map((s) => `<div ${zellKlasse(s) === "breit" ? 'style="grid-column:1/-1"' : ""}><label>${esc(s)}${gleich(s, "Seriennummer") ? " *" : ""}</label>
       ${zellKlasse(s) === "breit" ? `<textarea class="feld" data-s="${esc(s)}" rows="2"></textarea>` : `<input class="feld" data-s="${esc(s)}" ${istDatumSpalte(s) ? 'placeholder="MM/JJJJ"' : ""}>`}</div>`).join("")}</div>`;
   while (true) {
@@ -984,7 +1003,7 @@ async function geraetHinzufuegen() {
         $("#g-text", s).onclick = async () => {
           let vorbelegt = "";
           try { vorbelegt = await navigator.clipboard.readText(); } catch (e) { /* kein Zugriff */ }
-          const txt = await dialog({ titel: "Erkannten Text einfügen", html: `<p>Text aus Google Lens (Handy: Foto vom Typenschild → „Text“ → „Kopieren“, dann hier mit Strg+V einfügen).</p><textarea class="feld" id="t-ein" rows="8">${esc(vorbelegt)}</textarea>`,
+          const txt = await dialog({ titel: WEB ? "Text vom Typenschild einfügen" : "Erkannten Text einfügen", html: `<p>${WEB ? "iPhone: Kamera-App öffnen, auf das Typenschild halten, unten rechts das Text-Symbol antippen und „Alle kopieren“. Dann hier ins Feld tippen und „Einsetzen“." : "Text aus Google Lens (Handy: Foto vom Typenschild → „Text“ → „Kopieren“, dann hier mit Strg+V einfügen)."}</p><textarea class="feld" id="t-ein" rows="8">${esc(vorbelegt)}</textarea>`,
             knoepfe: [{ text: "Abbrechen", wert: null }, { text: "Auswerten", art: "primaer", wert: (d) => $("#t-ein", d).value }] });
           if (!txt || !txt.trim()) return;
           try { uebernehmen(await api("/api/typenschild", { text: txt })); } catch (e) { st.textContent = e.message; }
@@ -1029,6 +1048,7 @@ function mehrMenue(anker) {
     ...(HANDY ? [] : [{ text: "Per E-Mail weitergeben …", tun: listeWeitergeben }]),
     { text: "Datei einlesen (empfangene Liste) …", tun: () => $("#datei-einlesen").click() },
     "-",
+    WEB ? { text: "Als Excel-Datei teilen …", tun: () => { toast("Excel-Datei wird erstellt …"); kglTeilen(`/api/export?id=${encodeURIComponent(l.id)}&token=${TOKEN}`).catch(fehlerToast); } } :
     APP ? { text: "Als Excel-Datei teilen …", tun: () => { APP.teilen(location.origin + `/api/export?id=${encodeURIComponent(l.id)}&token=${TOKEN}`); toast("Excel-Datei wird erstellt …"); } }
       : { text: "Als Excel-Datei speichern", tun: () => { location.href = `/api/export?id=${encodeURIComponent(l.id)}&token=${TOKEN}`; toast("Die Excel-Datei wird in „Downloads“ gespeichert."); } },
     ...(HANDY ? [] : [{ text: "Drucken / als PDF speichern", tun: () => window.print() }]),
@@ -1617,10 +1637,11 @@ function einstellungenZeichnen(h) {
   const u = s.update || {};
   h.innerHTML = updateBand() + `<div class="kopf"><div class="kopf-zeile"><div><h1>Einstellungen</h1><div class="unterzeile"><span>Version ${esc(s.version)} · angemeldet als ${esc(s.benutzer)}</span></div></div></div><div style="height:14px"></div></div>
   <div class="inhalt">
+    ${WEB ? `<div class="karte"><h3>Web-Version</h3><p>Version ${esc(s.version)}. Die Daten liegen in diesem Browser. Am iPhone die Seite über „Teilen → Zum Home-Bildschirm“ ablegen, damit Safari sie nicht nach einiger Zeit löscht. Neue Versionen kommen beim nächsten Öffnen von selbst.</p></div>` : ""}
     ${APP ? `<div class="karte"><h3>App</h3><p>Version ${esc(APP.version ? APP.version() : s.version)}. Neue Versionen lädt die App beim Start selbst und fragt vor der Installation.</p>
       <button class="knopf" id="e-app-upd">Nach Updates suchen</button></div>` : ""}
-    <div class="karte nur-pc"><h3>Handy-App</h3><p>Die Kundengeräteliste gibt es auch für Android-Handys – mit denselben Online-Listen, Bearbeiten und Typenschild-Foto.</p>
-      <button class="knopf" id="e-handyapp">QR-Code zum Herunterladen anzeigen</button></div>
+    <div class="karte nur-pc"><h3>Handy-App</h3><p>Die Kundengeräteliste gibt es auch fürs Handy – als App für Android und als Web-Version für iPhone und iPad, mit denselben Online-Listen.</p>
+      <button class="knopf" id="e-handyapp">QR-Codes anzeigen</button></div>
     <div class="karte nur-pc"><h3>Truck-Reports</h3><p>Ordner, in dem die Truck-Reports liegen (mit Unterordnern). Pro Geräteliste werden die Reports über die Seriennummer zugeordnet.</p>
       <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><span class="pfad">${esc(s.einstellungen.reportOrdner || "noch kein Ordner gewählt")}</span><button class="knopf" id="e-ro">Ordner auswählen</button></div></div>
     <div class="karte"><h3>Online-Abgleich</h3><p id="e-online">Wird geprüft …</p></div>
