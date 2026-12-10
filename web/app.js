@@ -637,43 +637,26 @@ function tabelleZeichnen() {
   }
 }
 
-// ----- QR-Codes für die Handy-App (Android) und die Web-Version (iPhone) -----
+// ----- QR-Code für die Handy-Seite (Android oder iPhone wählen) -----
 async function handyAppZeigen() {
   let j;
   try { j = await api("/api/handyapp"); } catch (e) { return fehlerToast(e); }
-  const seiten = {
-    android: { svg: j.svg, link: j.link, schritte: `<li>QR-Code mit der Handy-Kamera scannen und den Link öffnen.</li>
-        <li>Die Datei <b>Kundengeraeteliste.apk</b> herunterladen und öffnen. Android fragt einmal, ob der Browser Apps installieren darf – erlauben.</li>
-        <li>App starten und mit Name, E-Mail und Code anmelden.</li>`,
-      hinweis: "Mit Typenschild-Foto und Texterkennung. Updates holt sich die App selbst." },
-    iphone: { svg: j.webSvg, link: j.webLink, schritte: `<li>QR-Code mit der iPhone-Kamera scannen und in <b>Safari</b> öffnen.</li>
-        <li>Unten auf <b>Teilen</b> (Quadrat mit Pfeil) → <b>Zum Home-Bildschirm</b> tippen. Danach immer über das neue Symbol starten.</li>
-        <li>Mit Name, E-Mail und Code anmelden.</li>`,
-      hinweis: "Läuft im Browser, auch auf dem iPad. Typenschild per iPhone-Texterkennung („Text kopieren“) einfügen. Updates kommen von selbst." },
-  };
-  const inhalt = (k) => `<div class="qr-app">
-      <div class="qr-bild">${seiten[k].svg}</div>
-      <div><ol>${seiten[k].schritte}</ol>
-      <p class="qr-hinweis">${seiten[k].hinweis} Auf dem Handy erscheinen alle Listen, die online freigegeben sind.</p></div>
-    </div>
-    <div class="qr-link"><input class="feld" readonly value="${esc(seiten[k].link)}"><button type="button" class="knopf" id="qr-kopieren">Link kopieren</button></div>`;
   await dialog({ titel: "Kundengeräteliste aufs Handy", breit: true, html: `
-    <div class="filter qr-wahl"><button type="button" data-k="android" class="aktiv">Android</button><button type="button" data-k="iphone">iPhone / iPad</button></div>
-    <div id="qr-inhalt">${inhalt("android")}</div>`,
+    <div class="qr-app">
+      <div class="qr-bild">${j.svg}</div>
+      <div><ol>
+        <li>QR-Code mit der Handy-Kamera scannen und den Link öffnen.</li>
+        <li>Auf der Seite <b>Android</b> oder <b>iPhone / iPad</b> antippen – das passende Handy ist schon markiert.</li>
+        <li><b>Android:</b> App-Datei laden und installieren. <b>iPhone:</b> in Safari „Teilen → Zum Home-Bildschirm“.</li>
+        <li>Mit Name, E-Mail und Code anmelden.</li>
+      </ol>
+      <p class="qr-hinweis">Auf dem Handy erscheinen alle Listen, die online freigegeben sind. Updates kommen von selbst.</p></div>
+    </div>
+    <div class="qr-link"><input class="feld" readonly value="${esc(j.link)}"><button type="button" class="knopf" id="qr-kopieren">Link kopieren</button></div>`,
     beimOeffnen: (s) => {
-      let k = "android";
-      const verbinden = () => {
-        $("#qr-kopieren", s).onclick = async () => {
-          try { await navigator.clipboard.writeText(seiten[k].link); toast("Link kopiert.", "gut"); }
-          catch { $(".qr-link input", s).select(); document.execCommand("copy"); toast("Link kopiert.", "gut"); }
-        };
-      };
-      verbinden();
-      $(".qr-wahl", s).onclick = (e) => {
-        const b = e.target.closest("button[data-k]"); if (!b) return;
-        k = b.dataset.k;
-        $$(".qr-wahl button", s).forEach((x) => x.classList.toggle("aktiv", x === b));
-        $("#qr-inhalt", s).innerHTML = inhalt(k); verbinden();
+      $("#qr-kopieren", s).onclick = async () => {
+        try { await navigator.clipboard.writeText(j.link); toast("Link kopiert.", "gut"); }
+        catch { $(".qr-link input", s).select(); document.execCommand("copy"); toast("Link kopiert.", "gut"); }
       };
     },
     knoepfe: [{ text: "Schließen", art: "primaer", wert: true }] });
@@ -1641,7 +1624,7 @@ function einstellungenZeichnen(h) {
     ${APP ? `<div class="karte"><h3>App</h3><p>Version ${esc(APP.version ? APP.version() : s.version)}. Neue Versionen lädt die App beim Start selbst und fragt vor der Installation.</p>
       <button class="knopf" id="e-app-upd">Nach Updates suchen</button></div>` : ""}
     <div class="karte nur-pc"><h3>Handy-App</h3><p>Die Kundengeräteliste gibt es auch fürs Handy – als App für Android und als Web-Version für iPhone und iPad, mit denselben Online-Listen.</p>
-      <button class="knopf" id="e-handyapp">QR-Codes anzeigen</button></div>
+      <button class="knopf" id="e-handyapp">QR-Code anzeigen</button></div>
     <div class="karte nur-pc"><h3>Truck-Reports</h3><p>Ordner, in dem die Truck-Reports liegen (mit Unterordnern). Pro Geräteliste werden die Reports über die Seriennummer zugeordnet.</p>
       <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><span class="pfad">${esc(s.einstellungen.reportOrdner || "noch kein Ordner gewählt")}</span><button class="knopf" id="e-ro">Ordner auswählen</button></div></div>
     <div class="karte"><h3>Online-Abgleich</h3><p id="e-online">Wird geprüft …</p></div>

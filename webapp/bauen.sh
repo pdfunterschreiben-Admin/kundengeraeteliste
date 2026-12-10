@@ -8,7 +8,7 @@ GOOS=js GOARCH=wasm go build -trimpath -ldflags "-s -w -X main.Version=$V" -o _s
 WE="$(go env GOROOT)/lib/wasm/wasm_exec.js"; [ -f "$WE" ] || WE="$(go env GOROOT)/misc/wasm/wasm_exec.js"
 cp "$WE" _site/wasm_exec.js
 cp web/app.js web/app.css web/icon.svg web/icon.png web/wasserzeichen.png _site/
-cp webapp/kgl-web.js webapp/manifest.webmanifest webapp/apple-touch-icon.png webapp/icon-192.png webapp/icon-512.png _site/
+cp webapp/handy.html webapp/kgl-web.js webapp/manifest.webmanifest webapp/apple-touch-icon.png webapp/icon-192.png webapp/icon-512.png _site/
 sed "s/__VERSION__/$V/" webapp/sw.js > _site/sw.js
 python3 - "$V" <<'P'
 import sys

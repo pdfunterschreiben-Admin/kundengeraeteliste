@@ -441,3 +441,6 @@ const AppLink = "https://github.com/pdfunterschreiben-Admin/kundengeraeteliste/r
 
 // Web-Version für iPhone/iPad (GitHub Pages)
 const WebLink = "https://pdfunterschreiben-admin.github.io/kundengeraeteliste/"
+
+// Eine Seite für alle Handys: dort Android (App) oder iPhone (Web-Version) wählen
+const HandyLink = WebLink + "handy.html"
