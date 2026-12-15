@@ -15,6 +15,7 @@ import (
 	"os"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -36,19 +37,8 @@ func handyVorbereiten() {
 				server = append(server, s+":53")
 			}
 		}
-		server = append(server, "8.8.8.8:53", "1.1.1.1:53")
-		net.DefaultResolver = &net.Resolver{PreferGo: true, Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
-			var d net.Dialer
-			var letzter error
-			for _, s := range server {
-				c, err := d.DialContext(ctx, network, s)
-				if err == nil {
-					return c, nil
-				}
-				letzter = err
-			}
-			return nil, letzter
-		}}
+		server = append(server, "8.8.8.8:53", "1.1.1.1:53", "[2001:4860:4860::8888]:53")
+		net.DefaultResolver = dnsMitAusweich(server)
 	}
 	// Wird die App beendet, endet auch dieses Programm
 	if os.Getenv("KGL_ELTERN") != "" {
@@ -90,4 +80,81 @@ func textErkennenDienst(u, bild string) (string, error) {
 		return "", errors.New(j.Fehler)
 	}
 	return j.Text, nil
+}
+
+// dnsMitAusweich: DNS über eine Liste von Servern. Antwortet einer nicht (z. B. der DNS
+// eines Hotspots oder Firmen-WLANs), nimmt der nächste Versuch den nächsten Server;
+// ein Server, der geantwortet hat, wird danach bevorzugt.
+func dnsMitAusweich(server []string) *net.Resolver {
+	var mu sync.Mutex
+	bevorzugt, versuche := 0, 0
+	return &net.Resolver{PreferGo: true, Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
+		var d net.Dialer
+		var letzter error
+		for k := 0; k < len(server); k++ {
+			mu.Lock()
+			i := (bevorzugt + versuche) % len(server)
+			versuche++
+			mu.Unlock()
+			c, err := d.DialContext(ctx, network, server[i])
+			if err != nil {
+				letzter = err
+				continue
+			}
+			ok := func() {
+				mu.Lock()
+				bevorzugt, versuche = i, 0
+				mu.Unlock()
+			}
+			if u, ja := c.(*net.UDPConn); ja {
+				// muss ein PacketConn bleiben, sonst spricht Go DNS wie über TCP
+				return &dnsPaket{UDPConn: u, ok: ok}, nil
+			}
+			return &dnsVerbindung{Conn: c, ok: ok}, nil
+		}
+		return nil, letzter
+	}}
+}
+
+type dnsVerbindung struct {
+	net.Conn
+	ok   func()
+	once sync.Once
+}
+
+func (c *dnsVerbindung) Read(b []byte) (int, error) {
+	n, err := c.Conn.Read(b)
+	if err == nil && n > 0 {
+		c.once.Do(c.ok)
+	}
+	return n, err
+}
+
+// nicht 5 Sekunden auf einen stummen Server warten
+func (c *dnsVerbindung) SetDeadline(t time.Time) error {
+	if k := time.Now().Add(2500 * time.Millisecond); t.IsZero() || t.After(k) {
+		t = k
+	}
+	return c.Conn.SetDeadline(t)
+}
+
+type dnsPaket struct {
+	*net.UDPConn
+	ok   func()
+	once sync.Once
+}
+
+func (c *dnsPaket) Read(b []byte) (int, error) {
+	n, err := c.UDPConn.Read(b)
+	if err == nil && n > 0 {
+		c.once.Do(c.ok)
+	}
+	return n, err
+}
+
+func (c *dnsPaket) SetDeadline(t time.Time) error {
+	if k := time.Now().Add(2500 * time.Millisecond); t.IsZero() || t.After(k) {
+		t = k
+	}
+	return c.UDPConn.SetDeadline(t)
 }
