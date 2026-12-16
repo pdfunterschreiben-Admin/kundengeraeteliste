@@ -148,7 +148,7 @@ func ReportsSuchen(l *Liste, ordner string) ([]Report, error) {
 	var sns []snInfo
 	for _, r := range l.Register {
 		for _, z := range r.Zeilen {
-			sn := strings.ToUpper(strings.ReplaceAll(strings.TrimSpace(r.Wert(z, spSN).Text()), " ", ""))
+			sn := snNorm(r.Wert(z, spSN).Text())
 			if len(sn) < 4 {
 				continue
 			}
@@ -180,14 +180,33 @@ func ReportsSuchen(l *Liste, ordner string) ([]Report, error) {
 		pfadText := strings.ToUpper(rel) + "/" + name
 		var treffer []ReportGeraet
 		art := ""
-		for _, s := range sns {
-			if enthaeltSN(pfadText, s.sn, false) {
-				treffer = append(treffer, s.g)
-				art = "Dateiname"
+		txt := dateiInhalt(p, info)
+		// 1. Steht im Report selbst, zu welchem Gerät er gehört (Seriennummer, Typ), gilt nur das.
+		k := ReportAuswertenText(p, txt)
+		kSN := snNorm(k.SN)
+		if len(kSN) >= 4 {
+			for _, s := range sns {
+				if s.sn == kSN {
+					treffer = append(treffer, s.g)
+				}
+			}
+			treffer = nachTyp(treffer, k.Typ)
+			if len(treffer) > 0 {
+				art = "Seriennummer im Report"
 			}
 		}
+		// 2. sonst: Seriennummer irgendwo im Dateinamen bzw. Inhalt (wie bisher), aber nicht bei anderem Typ
 		if len(treffer) == 0 {
-			if txt := dateiInhalt(p, info); txt != "" {
+			for _, s := range sns {
+				if enthaeltSN(pfadText, s.sn, false) {
+					treffer = append(treffer, s.g)
+					art = "Dateiname"
+				}
+			}
+			treffer = nachTyp(treffer, k.Typ)
+		}
+		if len(treffer) == 0 {
+			if txt != "" {
 				for _, s := range sns {
 					if len(s.sn) >= 5 && enthaeltSN(txt, s.sn, true) {
 						treffer = append(treffer, s.g)
@@ -198,6 +217,11 @@ func ReportsSuchen(l *Liste, ordner string) ([]Report, error) {
 				if len(treffer) > 3 {
 					treffer = nil
 				}
+				// Report nennt eine eigene Seriennummer, die zu keinem dieser Geräte passt -> anderes Gerät
+				if len(kSN) >= 4 {
+					treffer = nil
+				}
+				treffer = nachTyp(treffer, k.Typ)
 			}
 		}
 		if len(treffer) > 0 {
@@ -225,4 +249,42 @@ func imOrdner(pfad, ordner string) bool {
 	}
 	rel, err := filepath.Rel(b, a)
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+func snNorm(s string) string {
+	return strings.ToUpper(strings.ReplaceAll(strings.TrimSpace(s), " ", ""))
+}
+
+// typNorm: nur Buchstaben und Ziffern, z. B. "60-9FB20T" -> "609FB20T"
+func typNorm(s string) string {
+	var b strings.Builder
+	for _, c := range strings.ToUpper(s) {
+		if (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') {
+			b.WriteRune(c)
+		}
+	}
+	return b.String()
+}
+
+// typPasst: Typ aus dem Report passt zum Typ in der Liste (fehlende Angaben passen immer)
+func typPasst(liste, report string) bool {
+	a, b := typNorm(liste), typNorm(report)
+	if len(a) < 3 || len(b) < 3 {
+		return true
+	}
+	return strings.Contains(a, b) || strings.Contains(b, a)
+}
+
+// nachTyp: Geräte mit anderem Typ als im Report aussortieren
+func nachTyp(g []ReportGeraet, typ string) []ReportGeraet {
+	if typ == "" {
+		return g
+	}
+	var out []ReportGeraet
+	for _, x := range g {
+		if typPasst(x.Typ, typ) {
+			out = append(out, x)
+		}
+	}
+	return out
 }

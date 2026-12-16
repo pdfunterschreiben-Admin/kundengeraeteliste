@@ -887,7 +887,8 @@ async function geraetDetails(z) {
       try {
         const j = Z.reportsJ ? Z.reportsJ : await api(`/api/reports?id=${l.id}`);
         if (!j.ordner) { ziel.innerHTML = "<p>Es ist noch kein Report-Ordner gewählt (Reiter „Truck-Reports“).</p>"; return; }
-        const mit = j.reports.filter((r) => r.geraete.some((g) => (g.sn || "").replace(/\s/g, "").toUpperCase() === sn)).slice(0, 5);
+        const nr = String(wert(reg, z, "Nummer").v || "");
+        const mit = j.reports.filter((r) => r.geraete.some((g) => (g.sn || "").replace(/\s/g, "").toUpperCase() === sn && String(g.nummer || "") === nr)).slice(0, 5);
         if (!mit.length) { ziel.innerHTML = "<p>Zu dieser Seriennummer wurde im Report-Ordner nichts gefunden.</p>"; return; }
         const stdIdx = reg.spalten.findIndex((x) => gleich(x, "Betriebsstunden"));
         ziel.innerHTML = `<table class="einfach"><tbody>${mit.map((r, i) => `<tr><td>${esc(r.datum)}</td><td>${esc(r.name)}</td><td style="text-align:right;white-space:nowrap">${stdIdx >= 0 ? `<button class="knopf" data-h="${i}">Betriebsstunden übernehmen</button> ` : ""}<button class="knopf" data-o="${i}">Öffnen</button></td></tr>`).join("")}</tbody></table>`;
@@ -1525,7 +1526,7 @@ async function reportsZeichnen(nurFiltern) {
   const q = Z.reportFilter.trim().toUpperCase();
   const gruppen = new Map();
   j.reports.forEach((r) => r.geraete.forEach((g) => {
-    const k = g.register + "|" + g.sn;
+    const k = g.register + "|" + g.sn + "|" + g.nummer + "|" + g.typ; // gleiche SN bei zwei Geräten getrennt halten
     if (q && !(g.sn + " " + g.nummer + " " + g.typ + " " + r.name).toUpperCase().includes(q)) return;
     if (!gruppen.has(k)) gruppen.set(k, { g, reports: [] });
     gruppen.get(k).reports.push(r);

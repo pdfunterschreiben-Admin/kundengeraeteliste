@@ -40,7 +40,6 @@ func nurZiffern(s string) int {
 
 // ReportAuswerten liest Typ, Seriennummer, Nummer und Betriebsstunden aus Dateiname und Inhalt.
 func ReportAuswerten(pfad string, inhalt []byte) ReportAngaben {
-	var a ReportAngaben
 	text := string(inhalt)
 	if strings.EqualFold(filepath.Ext(pfad), ".pdf") {
 		text = pdfText(inhalt)
@@ -48,6 +47,12 @@ func ReportAuswerten(pfad string, inhalt []byte) ReportAngaben {
 	if len(inhalt) > 2 && inhalt[0] == 0xFF && inhalt[1] == 0xFE {
 		text = strings.ReplaceAll(text, "\x00", "")
 	}
+	return ReportAuswertenText(pfad, text)
+}
+
+// ReportAuswertenText: wie ReportAuswerten, aber mit schon gelesenem Text
+func ReportAuswertenText(pfad, text string) ReportAngaben {
+	var a ReportAngaben
 	text = strings.ReplaceAll(text, "\r", "")
 	quellen := []string{}
 	if m := reRSN.FindStringSubmatch(text); m != nil {
