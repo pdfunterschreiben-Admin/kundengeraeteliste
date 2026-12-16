@@ -25,6 +25,7 @@ function doPost(e) {
     if (ak === 'start') return out(startPruefen(d));
     const nutzer = anmelden(d);
     if (d.pub) { nutzer.pub = clean(d.pub, 100); pubMerken(nutzer, d.pub); }
+    aktivMerken(d, '');
     switch (String(d.aktion || '')) {
       case 'hallo': return out({ ok: true, name: nutzer.name, mail: nutzer.mail });
       case 'listen': return out({ ok: true, listen: meineListen(nutzer) });
@@ -37,8 +38,27 @@ function doPost(e) {
     }
     return out({ ok: false, error: 'Unbekannte Aktion.' });
   } catch (x) {
-    return out({ ok: false, error: String(x && x.message || x) });
+    const fehler = String(x && x.message || x);
+    aktivMerken(d, fehler);
+    return out({ ok: false, error: fehler });
   }
+}
+
+// „Zuletzt aktiv“ und „Letzte Aktion“ bei jedem Abgleich festhalten (höchstens alle 5 Minuten; Fehler immer),
+// damit man im Blatt „Nutzer“ sieht, ob das Programm eines Kollegen den Server erreicht.
+function aktivMerken(d, fehler) {
+  try {
+    const id = clean(d && d.id, 64);
+    if (!id) return;
+    const cache = CacheService.getScriptCache(), ck = 'a_' + id;
+    if (!fehler && cache.get(ck)) return;
+    const s = nutzerBlatt(), row = nutzerZeile(s, id);
+    if (row < 0) return;
+    if (s.getRange(1, 9).getValue() !== 'Letzte Aktion') s.getRange(1, 9).setValue('Letzte Aktion');
+    s.getRange(row, 6).setValue(new Date());
+    s.getRange(row, 9).setValue(clean(d.aktion, 30) + (fehler ? ' – Fehler: ' + fehler.slice(0, 200) : ''));
+    if (!fehler) cache.put(ck, '1', 300);
+  } catch (x) { /* nur Protokoll */ }
 }
 
 function doGet() { return out({ ok: true, dienst: 'Kundengeräteliste' }); }
