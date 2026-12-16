@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<title>Kundengeräteliste aufs Handy</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#1E2228">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100vh; background: #1E2228; color: #E6E9EE; font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+    display: flex; align-items: center; justify-content: center; padding: 24px 18px; }
+  main { width: 100%; max-width: 420px; text-align: center; }
+  img { width: 84px; height: 84px; }
+  h1 { font-size: 22px; margin: 14px 0 4px; }
+  p.unter { color: #AEB5C0; margin: 0 0 26px; }
+  a.wahl { display: flex; align-items: center; gap: 14px; text-align: left; text-decoration: none; color: #1E2228; background: #fff;
+    border-radius: 14px; padding: 16px 18px; margin-bottom: 12px; border: 3px solid transparent; }
+  a.wahl.passt { border-color: #C8102E; }
+  a.wahl b { display: block; font-size: 17px; }
+  a.wahl span { font-size: 13.5px; color: #5A6270; }
+  a.wahl svg { flex: none; width: 34px; height: 34px; fill: #C8102E; }
+  .marke { display: none; font-size: 12px; font-weight: 600; color: #C8102E; }
+  a.passt .marke { display: inline; }
+  details { text-align: left; color: #AEB5C0; font-size: 14px; margin-top: 18px; }
+  summary { cursor: pointer; color: #E6E9EE; }
+  ol { padding-left: 20px; }
+</style>
+</head>
+<body>
+<main>
+  <img src="icon.svg" alt="">
+  <h1>Kundengeräteliste aufs Handy</h1>
+  <p class="unter">Bitte dein Handy auswählen</p>
+
+  <a class="wahl" id="android" href="https://github.com/pdfunterschreiben-Admin/kundengeraeteliste/releases/latest/download/Kundengeraeteliste.apk">
+    <svg viewBox="0 0 24 24"><path d="M17.6 9.48 19.44 6.3a.38.38 0 0 0-.66-.38l-1.87 3.23a11.4 11.4 0 0 0-9.82 0L5.22 5.92a.38.38 0 0 0-.66.38L6.4 9.48A10.8 10.8 0 0 0 1 18h22a10.8 10.8 0 0 0-5.4-8.52ZM7 15.25a1.25 1.25 0 1 1 0-2.5 1.25 1.25 0 0 1 0 2.5Zm10 0a1.25 1.25 0 1 1 0-2.5 1.25 1.25 0 0 1 0 2.5Z"/></svg>
+    <div><b>Android <small class="marke">– dein Handy</small></b><span>App herunterladen (ca. 7 MB), mit Typenschild-Foto</span></div>
+  </a>
+  <a class="wahl" id="ios" href="./">
+    <svg viewBox="0 0 24 24"><path d="M16.4 12.6c0-2.6 2.1-3.8 2.2-3.9a4.8 4.8 0 0 0-3.8-2c-1.6-.2-3.1.9-3.9.9-.8 0-2-.9-3.4-.9a5 5 0 0 0-4.2 2.6c-1.8 3.1-.5 7.7 1.3 10.2.9 1.2 1.9 2.6 3.2 2.6 1.3-.1 1.8-.8 3.3-.8 1.6 0 2 .8 3.4.8 1.4 0 2.3-1.3 3.1-2.5a11 11 0 0 0 1.4-2.9 4.5 4.5 0 0 1-2.6-4.1ZM13.9 5a4.5 4.5 0 0 0 1-3.3 4.6 4.6 0 0 0-3 1.6 4.3 4.3 0 0 0-1.1 3.2A3.8 3.8 0 0 0 13.9 5Z"/></svg>
+    <div><b>iPhone / iPad <small class="marke">– dein Handy</small></b><span>Web-Version in Safari öffnen</span></div>
+  </a>
+
+  <details id="hilfe-android"><summary>So installierst du die Android-App</summary>
+    <ol><li>Oben auf „Android“ tippen, die Datei herunterladen und öffnen.</li>
+      <li>Android fragt einmal, ob der Browser Apps installieren darf – erlauben, dann „Installieren“.</li>
+      <li>App starten und mit Name, E-Mail und Code anmelden.</li></ol></details>
+  <details id="hilfe-ios"><summary>So richtest du es auf dem iPhone ein</summary>
+    <ol><li>Oben auf „iPhone / iPad“ tippen (in Safari).</li>
+      <li>Unten auf „Teilen“ (Quadrat mit Pfeil) → „Zum Home-Bildschirm“.</li>
+      <li>Ab dann über das neue Symbol starten und mit Name, E-Mail und Code anmelden.</li></ol></details>
+</main>
+<script>
+  const ua = navigator.userAgent;
+  const ios = /iPhone|iPad|iPod/.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  const android = /Android/i.test(ua);
+  if (android) { document.getElementById("android").classList.add("passt"); document.getElementById("hilfe-android").open = true; }
+  if (ios) {
+    const a = document.getElementById("ios"), main = document.querySelector("main");
+    a.classList.add("passt"); main.insertBefore(a, document.getElementById("android"));
+    document.getElementById("hilfe-ios").open = true;
+  }
+</script>
+</body>
+</html>
